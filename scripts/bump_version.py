@@ -32,6 +32,8 @@ def bump_pyproject(src: Path, new: str):
 def bump_package_json(src: Path, new: str):
     data = json.loads(src.read_text(encoding="utf-8"))
     data["version"] = new
+    if src.name == "package-lock.json":
+        data["packages"][""]["version"] = new
     src.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"  [OK] {src.relative_to(ROOT)}")
 
@@ -64,6 +66,7 @@ def main():
     bump_init(ROOT / "backend" / "__init__.py", new)
     bump_pyproject(ROOT / "pyproject.toml", new)
     bump_package_json(ROOT / "frontend" / "package.json", new)
+    bump_package_json(ROOT / "frontend" / "package-lock.json", new)
     bump_dockerfile(ROOT / "Dockerfile", new)
 
     print(f"Done. Version: {new}")

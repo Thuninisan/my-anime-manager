@@ -2,10 +2,8 @@ import { useState, useCallback, useRef } from 'react';
 
 export interface UpdateStatus {
   update_available: boolean;
-  current_sha?: string;
-  latest_sha?: string;
   current_version: string;
-  latest_tag?: string;
+  latest_version?: string;
   error?: string;
 }
 

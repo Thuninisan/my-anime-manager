@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { watch, type Overview } from '@/api/watch';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { useTheme } from '@/hooks/useTheme';
@@ -6,10 +8,15 @@ import {
   IconAddCircle, IconSearch, IconNotifications, IconSun, IconMoon, IconUser,
 } from '@/components/icons';
 
+function IconSync({size=20}: {size?:number}) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 12a9 9 0 0 1 15-6l3 3m0-6v6h-6M21 12A9 9 0 0 1 6 18l-3-3m0 6v-6h6"/></svg>;
+}
+
 /* Page metadata for header display */
 const PAGE_META: Record<string, { title: string; Icon: typeof IconTorrent }> = {
   '/torrent': { title: 'Torrent Processing', Icon: IconTorrent },
   '/rss': { title: 'RSS Management', Icon: IconRss },
+  '/watch-sync': { title: 'Watch Sync', Icon: IconSync },
   '/settings': { title: 'Settings', Icon: IconSettings },
   '/resources': { title: 'Resources', Icon: IconResources },
   '/explore': { title: 'Explore', Icon: IconExplore },
@@ -20,6 +27,13 @@ export default function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const [expired, setExpired] = useState(0);
+  useEffect(() => {
+    const refresh = () => watch<Overview>('overview').then(o => setExpired(o.expired)).catch(() => {});
+    void refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => clearInterval(timer);
+  }, []);
   const currentPage = PAGE_META[location.pathname] || PAGE_META['/torrent'];
   const PageIcon = currentPage.Icon;
 
@@ -92,6 +106,17 @@ export default function AppLayout() {
             <span className="text-xs font-semibold tracking-wide">Torrent Processing</span>
           </button>
 
+          <button
+            onClick={() => navigate('/watch-sync')}
+            className={`flex items-center gap-3 p-3 rounded-lg group cursor-pointer text-left transition-all ${
+              location.pathname === '/watch-sync'
+                ? 'text-primary font-bold bg-accent/20 border-l-2 border-primary'
+                : 'text-muted-foreground hover:bg-muted border-l-2 border-transparent'
+            }`}
+          >
+            <span className="group-hover:scale-110 transition-transform"><IconSync /></span>
+            <span className="text-xs font-semibold tracking-wide">Watch Sync</span>{expired > 0 && <span className="text-destructive text-xs">{expired}</span>}
+          </button>
           <button
             onClick={() => navigate('/settings')}
             className={`flex items-center gap-3 p-3 rounded-lg group cursor-pointer text-left transition-all ${

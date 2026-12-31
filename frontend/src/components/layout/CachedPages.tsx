@@ -1,3 +1,4 @@
+import WatchSyncPage from '@/pages/WatchSyncPage';
 import { Activity, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, type Location } from 'react-router-dom';
 import TorrentPage from '@/pages/TorrentPage';
@@ -7,7 +8,7 @@ import ResourcesPage from '@/pages/ResourcesPage';
 import ExplorePage from '@/pages/ExplorePage';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const PAGE_PATHS = new Set(['/torrent', '/rss', '/settings', '/resources', '/explore']);
+const PAGE_PATHS = new Set(['/torrent', '/rss', '/settings', '/resources', '/explore', '/watch-sync']);
 
 interface CachedPage {
   location: Location;
@@ -57,6 +58,7 @@ export default function CachedPages() {
           <Routes location={page.location}>
             <Route path="torrent" element={<TorrentPage />} />
             <Route path="rss" element={<RssPage />} />
+            <Route path="watch-sync" element={<WatchSyncPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="resources" element={<ResourcesPage />} />
             <Route path="explore" element={<ExplorePage />} />

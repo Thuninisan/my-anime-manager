@@ -94,32 +94,14 @@ export default function UpdatePanel() {
           <div className="p-3 rounded-lg bg-muted/50">
             <p className="text-xs text-muted-foreground mb-1">Current Version</p>
             <p className="text-lg font-mono font-bold">
-              {status?.current_version || '...'}
+              {status?.current_version || (loading ? '...' : 'Unavailable')}
             </p>
-            {status?.current_sha && (
-              <p className="text-xs text-muted-foreground mt-0.5 font-mono">
-                {status.current_sha}
-              </p>
-            )}
           </div>
           <div className="p-3 rounded-lg bg-muted/50">
             <p className="text-xs text-muted-foreground mb-1">Latest Available</p>
-            {status?.update_available ? (
-              <>
-                <p className="text-lg font-mono font-bold text-amber-500">
-                  {status.latest_tag || status.latest_sha || '...'}
-                </p>
-                {status.latest_sha && (
-                  <p className="text-xs text-muted-foreground mt-0.5 font-mono">
-                    {status.latest_sha}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="text-lg font-mono font-bold text-green-500">
-                {status ? 'Up to date' : '...'}
-              </p>
-            )}
+            <p className={`text-lg font-mono font-bold ${status?.update_available ? 'text-amber-500' : 'text-foreground'}`}>
+              {status?.latest_version || (loading ? '...' : 'Unavailable')}
+            </p>
           </div>
         </div>
       </div>

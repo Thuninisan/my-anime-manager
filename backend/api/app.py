@@ -31,6 +31,8 @@ from ..services.subscriptions import episode_download
 from ..services.resources import worker as resource_worker
 from ..services.torrent import recovery as torrent_recovery
 from ..services.system import directory_tasks
+from .routes_watch import router as watch_router
+from ..services.watch_sync.worker import worker as watch_worker
 from .routes_downloader import router as downloader_router
 from .routes_discovery import router as discovery_router
 from .routes_explore import router as explore_router
@@ -73,11 +75,14 @@ async def lifespan(_app: FastAPI):
     mapping_task = asyncio.create_task(mapping_sync.run_scheduler())
     recovery_task = asyncio.create_task(torrent_recovery.run_scheduler())
     resource_worker.start()
+    watch_task = asyncio.create_task(watch_worker())
 
     yield
 
     # ── Shutdown ──
     logger.info("Shutting down background workers...")
+    watch_task.cancel()
+    await asyncio.gather(watch_task, return_exceptions=True)
     mapping_task.cancel()
     await asyncio.gather(mapping_task, return_exceptions=True)
     recovery_task.cancel()
@@ -138,6 +143,7 @@ async def log_request_context(request, call_next):
         return response
 
 app.include_router(settings_router)
+app.include_router(watch_router)
 app.include_router(explore_router)
 app.include_router(discovery_router)
 app.include_router(downloader_router)

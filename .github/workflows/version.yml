@@ -1,0 +1,18 @@
+name: Version main pushes
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag the pushed commit
+        run: |
+          # 首次运行对应 1.0.2。同一次推送重跑时沿用原编号。
+          tag="v1.0.$((GITHUB_RUN_NUMBER + 1))"
+          git push origin "$GITHUB_SHA:refs/tags/$tag"

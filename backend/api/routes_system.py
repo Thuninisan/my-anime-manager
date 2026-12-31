@@ -47,8 +47,8 @@ _frontend_dist = Path(__file__).parent.parent.parent / "frontend" / "dist"
 
 
 @router.get("/api/version")
-async def app_version():
-    return {"version": __version__}
+def app_version():
+    return {"version": updates.current_version()}
 
 
 @router.get("/{full_path:path}", include_in_schema=False)
