@@ -12,7 +12,7 @@ import { createEpisodeMapping } from '@/lib/episodeAdapters';
 import { buildSequenceFillPlan } from '@/lib/sequenceFill';
 import { useState, useMemo, useCallback } from 'react';
 import type { MatchRow, SearchEntry, BgmEpisode, BgmEntry, TmdbSeason } from '@/types/matchTable';
-import { computeMatches, DuplicateEpisodeError, matchEpisodeTitles } from '@/lib/matchUtils';
+import { computeMatches, DuplicateEpisodeError, movieEpisode, matchEpisodeTitles } from '@/lib/matchUtils';
 
 // ── Override record shape ──
 export interface MatchOverrides {
@@ -134,7 +134,7 @@ export function useMatchOverrides(
   const handleBgmEntryChange = (rowIndex: number, entryIdStr: string) => {
     const entryId = Number(entryIdStr);
     const eps = getBgmEpisodes(entryId);
-    const firstEp = matchEpisodeTitles(initialRows[rowIndex]?.tmdb_ep_name || '', eps).selected;
+    const firstEp = initialRows[rowIndex]?.media_type === 'movie' ? movieEpisode(eps) : matchEpisodeTitles(initialRows[rowIndex]?.tmdb_ep_name || '', eps).selected;
     setOverrides((prev) => {
       const existing = prev[rowIndex];
       return {
@@ -343,9 +343,9 @@ export function useMatchOverrides(
       const mapping = {
         ...r.mapping,
         bangumi: { subject_id: effectiveBgmId || null,
-          episode_id: r.media_type === 'movie' ? null : ovEp?.episode_id ?? null,
-          episode_number: r.media_type === 'movie' ? null : ovEp?.episode_number ?? null,
-          episode_absolute: r.media_type === 'movie' ? null : ovEp?.episode_absolute ?? null },
+          episode_id: ovEp?.episode_id ?? null,
+          episode_number: ovEp?.episode_number ?? null,
+          episode_absolute: ovEp?.episode_absolute ?? null },
         tmdb: resolve('tmdb', ov.tmdbShowId ?? r.mapping.tmdb.series_id ?? undefined, effTmdbSeason, effTmdbEp),
         tvdb: resolve('tvdb', ov.tvdbShowId ?? r.mapping.tvdb.series_id ?? undefined,
           ov.tvdbSeason ?? r.mapping.tvdb.season_number, ov.tvdbEp !== undefined ? ov.tvdbEp : r.mapping.tvdb.episode_number),
@@ -362,7 +362,7 @@ export function useMatchOverrides(
       const anchor = mapping[source];
       const anchorSeasons = source === 'tmdb' ? episodeData.tmdb[String(anchor.series_id)] : episodeData.tvdb[String(anchor.series_id)]?.seasons;
       const anchorExists = anchorSeasons?.[String(anchor.season_number)]?.episodes.some(ep => ep.episode_number === anchor.episode_number);
-      const matched = valid && (r.media_type === 'movie' ? !!(effectiveBgmId && r.tmdb_movie_id)
+      const matched = valid && (r.media_type === 'movie' ? !!(effectiveBgmId && r.tmdb_movie_id && (!eps.length || ovEp))
         : !!(ovEp && anchorExists)) && ov.manualMatched !== false;
       return {
         ...r,

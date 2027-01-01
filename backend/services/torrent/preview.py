@@ -541,13 +541,13 @@ async def _fetch_provider_catalogs(search_results: dict, parsed_files: list[dict
             # Get all episodes in one request (no type filter), then
             # keep only main story (type=0) and SP (type=1) on our side.
             try:
-                raw_eps = await bgm_client.get_episodes(bid, ep_type=None)
+                raw_eps = await bgm_client.get_episodes(bid, ep_type=None, strict=True)
                 eps = [
                     e for e in raw_eps
                     if e.get("type") in (0, 1)
                 ]
             except Exception as exc:
-                logger.warning(f"   ⚠️ Bangumi {bid} 剧集获取失败: {exc}")
+                logger.warning("预览获取 Bangumi 条目 %s 章节失败：%s", bid, exc)
                 raise RuntimeError("preview_provider_fetch_failed: bangumi") from exc
 
         # Pick only sort + id + name + name_cn for each episode
@@ -559,7 +559,8 @@ async def _fetch_provider_catalogs(search_results: dict, parsed_files: list[dict
                 "raw_sort": ep.get("sort"),
                 "desc": ep.get("desc"),
                 "airDate": ep.get("airdate"),
-                    "id": ep["id"],
+                "id": ep["id"],
+                "type": ep["type"],
                 "name": ep.get("name", ""),
             }
             cn = ep.get("name_cn")

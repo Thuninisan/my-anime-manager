@@ -46,6 +46,7 @@ export function normalizeEpisodeCatalog(value: unknown): EpisodeCatalog {
       const episodeId = num(ep.episode_id);
       if (episodeId == null) return [];
       const normalized = { subject_id: Number(id), episode_id: episodeId,
+        episode_type: num(ep.episode_type) ?? undefined,
         episode_number: num(ep.episode_number),
         // Do not substitute ep for sort; preserve raw sort if supplied, including null.
         episode_absolute: num(ep.episode_absolute),

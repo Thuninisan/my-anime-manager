@@ -59,6 +59,7 @@ export type Preview = {
     name: string;
     title: string;
     action: string;
+    reason?: string;
     target: number[] | null;
   }[];
 };

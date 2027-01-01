@@ -62,9 +62,9 @@ async def scan(server, b, mode):
                     raise HTTPException(409, "绑定已更改，请重新预览")
         ident = guid(item["Id"])
         path = item.get("Path", "")
-        fingerprint, targets = resolve_ids(item)
+        fingerprint, targets, reason = resolve_ids(item)
         if not fingerprint:
-            log.info("观看同步缺少有效的 MAM ProviderIds，跳过 item=%s", ident)
+            log.info("观看同步扫描跳过 binding=%s item=%s 原因=%s", b.id, ident, reason)
             continue
         seen[ident] = played
         if mode == "scheduled" and (
@@ -80,8 +80,12 @@ async def scan(server, b, mode):
                     if target
                     else "待修正"
                 )
-            except Ambiguous:
+            except Ambiguous as exc:
+                reason = str(exc) or "章节不存在或不属于此条目"
                 action = "待修正"
+            if action not in ACTIONS:
+                log.info("观看同步预览 binding=%s item=%s mapping=%s played=%s 原因=%s",
+                         b.id, ident, fingerprint, played, reason or action)
             rows.append(
                 {
                     "library": library,
@@ -92,6 +96,7 @@ async def scan(server, b, mode):
                     "target": target,
                     "played": played,
                     "action": action,
+                    "reason": reason,
                     "name": item.get("SeriesName") or item["Name"],
                     "title": item["Name"],
                 }
@@ -119,7 +124,7 @@ async def scan(server, b, mode):
                         kind="review",
                         item=row["item"],
                         status="pending",
-                        detail="预览映射待修正",
+                        detail=row["reason"] or "预览映射待修正",
                         data=row,
                     )
                 )
@@ -158,27 +163,23 @@ async def execute(server, b, j):
     if not any(guid(a["Id"]) in b.policy["libraries"] for a in ancestors):
         return "skipped", "不在媒体库范围", {}
     played = item.get("UserData", {}).get("Played")
-    if not isinstance(played, bool) or (
-        not played and (j.kind == "PlaybackStop" or not b.policy["undo"])
-    ):
-        return "skipped", "未看完或不允许撤销", {}
+    context = {"path": item.get("Path", ""), "played": played, "movie": item["Type"] == "Movie"}
+    if not isinstance(played, bool):
+        return "skipped", "Jellyfin 未返回有效的观看状态", context
+    if not played and j.kind == "PlaybackStop":
+        return "skipped", "播放结束时 Jellyfin 尚未标记已看", context
+    if not played and not b.policy["undo"]:
+        return "skipped", "Jellyfin 标记未看，已关闭取消已看", context
     if (
         j.kind != "selected"
         and j.data.get("expected") is not None
         and played != j.data["expected"]
     ):
-        return "skipped", "事件状态已过期", {}
-    path = item.get("Path", "")
-    fingerprint, targets = resolve_ids(item)
+        return "skipped", "事件状态已过期", context
+    fingerprint, targets, reason = resolve_ids(item)
     if not fingerprint:
-        log.info("观看同步无映射，跳过 item=%s", j.item)
-        return "skipped", "缺少有效的 MAM ProviderIds", {"path": path}
-    data = {
-        **j.data,
-        "path": path,
-        "fingerprint": fingerprint,
-        "movie": item["Type"] == "Movie",
-    }
+        return "skipped", reason, context
+    data = {**j.data, **context, "fingerprint": fingerprint}
     if j.kind == "selected":
         if (
             fingerprint != j.data["fingerprint"]
@@ -191,8 +192,8 @@ async def execute(server, b, j):
     if j.kind == "selected":
         try:
             action = await sync_target(b, j.item, targets[0], played, True)
-        except Ambiguous:
-            return "pending", "映射已变化", data
+        except Ambiguous as exc:
+            return "pending", str(exc) or "章节不存在或不属于此条目", data
         if action != j.data["action"] and not (
             j.data["action"] == "加入在看并标记" and action == "标记已看"
         ):
@@ -201,8 +202,8 @@ async def execute(server, b, j):
     try:
         for target in targets:
             results.append(await sync_target(b, j.item, target, played))
-    except Ambiguous:
-        return "pending", "章节不属于该条目或不存在", data
+    except Ambiguous as exc:
+        return "pending", str(exc) or "章节不属于该条目或不存在", data
     return (
         "succeeded"
         if any(x in ACTIONS or x == "正片全部看过" for x in results)
@@ -296,6 +297,10 @@ async def step(scans=None):
         detail = "处理超时，请缩小媒体库范围"
     except Exception as e:  # noqa: BLE001 - 后台任务边界隔离故障，仅记录类型以免暴露凭证
         log.error("观看同步异常 job=%s type=%s", j.id, type(e).__name__)
+    if status != "succeeded":
+        log.log(logging.INFO if status in ("skipped", "pending") else logging.WARNING,
+                "观看同步 job=%s binding=%s item=%s event=%s mapping=%s played=%s status=%s 原因=%s",
+                j.id, j.binding, j.item, j.kind, data.get("fingerprint"), data.get("played"), status, detail)
     with db(True) as s:
         row = s.get(Job, j.id)
         if row and row.status == "running" and row.due == j.due:

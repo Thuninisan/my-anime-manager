@@ -46,6 +46,7 @@ export interface CatalogSeason {
 }
 
 export interface BangumiCatalogEpisode extends BangumiEpisodeRef {
+  episode_type?: number;
   name: string;
   name_cn?: string;
   episode_id: number;

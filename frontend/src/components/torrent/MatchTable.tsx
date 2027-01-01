@@ -152,6 +152,7 @@ export default function MatchTable({ data, onRowsComputed, onSubtitlesChange, on
                   bgmEntryOptions={optionsForRow(r)}
                   currentEps={currentEps} currentEntryId={currentEntryId}
                   onBgmEntryChange={(v) => handleBgmEntryChange(i, v)}
+                  onBgmEpChange={(v) => handleBgmEpChange(i, currentEntryId, v)}
                   onToggleMatched={() => handleToggleMatched(i, r.matched)}
                 />
               );

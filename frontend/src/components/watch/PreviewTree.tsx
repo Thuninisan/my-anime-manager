@@ -74,7 +74,7 @@ export function PreviewTree({
                         [r],
                         r.title + ' · ' + (r.target?.join('/') ?? '无目标'),
                       )}
-                      <span>{r.action}</span>
+                      <span>{r.action}{r.reason && ` · ${r.reason}`}</span>
                     </div>
                   ))}
                 </div>

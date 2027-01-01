@@ -103,7 +103,7 @@ def read(path):
                 raise ValueError("重复的 MAM ID")
             tags[key] = node
     info = dict(path=str(path), version=hashlib.sha256(raw).hexdigest(),
-                episode=root.tag == "episodedetails",
+                episode=root.tag == "episodedetails", movie=root.tag == "movie",
                 ids=[positive_id(tags[k].text) if k in tags else 0 for k in KEYS])
     return info, xml, root, tags
 
@@ -181,7 +181,16 @@ def correct(path, version, subject, episode):
         raise ValueError("文件不在媒体目录内")
     with maintenance:
         info, xml, _, _ = read(path)
-        if info["episode"] != bool(episode):
+        if info["movie"] and episode:
+            try:
+                if EpisodeLookup().subject_for(episode) != subject:
+                    raise Skip(f"章节 {episode} 不属于条目 {subject}")
+            except Skip as exc:
+                log.warning("修正电影 NFO %s 失败：%s", path, exc)
+                raise ValueError(str(exc)) from exc
+        elif info["movie"] and info["ids"][1]:
+            raise ValueError("不能清除已有电影章节 ID")
+        elif info["episode"] != bool(episode):
             raise ValueError("请检查章节 ID")
         save(path, patch_ids(xml, mam_ids(subject, episode), replace=True), version)
 
@@ -202,6 +211,30 @@ class EpisodeLookup:
 
     def __init__(self):
         self.episodes = {}
+        self.movies = {}
+
+    def movie_episode(self, subject):
+        if subject not in self.movies:
+            try:
+                rows = from_thread.run(self.fetch_main, subject)
+            except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+                reason = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+                raise Skip(f"电影 {subject} 正片查询失败（{reason}），请重试") from exc
+            self.movies[subject] = rows
+        rows = self.movies[subject]
+        if not rows:
+            return 0
+        if len(rows) != 1:
+            raise Skip(f"电影 {subject} 有 {len(rows)} 个正片章节，无法唯一定位，请手动修正")
+        row = rows[0]
+        episode = positive_id(row.get("id"))
+        if not episode or row.get("type") != 0 or row.get("subject_id") != subject:
+            raise Skip(f"电影 {subject} 返回的章节 ID、类型或归属无效")
+        return episode
+
+    @staticmethod
+    async def fetch_main(subject):
+        return await bangumi.get_episodes(subject, ep_type=0, strict=True)
 
     def subject_for(self, episode):
         if episode not in self.episodes:
@@ -219,7 +252,7 @@ class EpisodeLookup:
 
 def fill(path, catalog, lookup):
     info, xml, root, tags = read(path)
-    count = 2 if info["episode"] else 1
+    count = 2 if info["episode"] or info["movie"] else 1
     if all(info["ids"][:count]):
         return "complete"
     for i in range(count):
@@ -238,6 +271,18 @@ def fill(path, catalog, lookup):
         if not (positive_id(db_subject) and positive_id(db_episode)):
             # 同一季可包含多个条目，按章节反查，保留分集自身的冲突检查。
             subject = unique_id("章节归属与分集或数据库条目 ID", lookup.subject_for(episode), subject)
+    elif info["movie"]:
+        candidates = catalog.get(path, set())
+        subject = unique_id("电影条目 ID", legacy, info["ids"][0], *(s for s, _ in candidates))
+        episode = unique_id("电影章节 ID", info["ids"][1], *(e for _, e in candidates))
+        if episode:
+            subject = unique_id("电影章节归属", subject, lookup.subject_for(episode))
+        elif subject:
+            episode = lookup.movie_episode(subject)
+            if not episode and info["ids"][0]:
+                raise Skip(f"电影 {subject} 没有正片章节，保留条目 ID，特殊章节请手动修正")
+        else:
+            raise Skip("电影缺少有效的 Bangumi 条目 ID")
     else:
         subject, episode = legacy, 0
         if not subject:
@@ -253,7 +298,9 @@ def backfill():
         catalog = defaultdict(set)
         for video, ids in Catalog().files.items():
             catalog[Path(video).with_suffix(".nfo")].update(ids)
+            catalog[Path(video).with_name("movie.nfo")].update(ids)
         result = dict(updated=0, complete=0, skipped=0, failed=0)
+        result["issues"] = []
         lookup = EpisodeLookup()
         for path in files():
             try:
@@ -261,6 +308,8 @@ def backfill():
             except Skip as exc:
                 log.info("跳过 NFO %s，原因：%s", path, exc)
                 result["skipped"] += 1
+                if len(result["issues"]) < 50:
+                    result["issues"].append({"path": str(path), "reason": str(exc)})
             except ERRORS:
                 log.exception("补写 NFO 失败 %s", path)
                 result["failed"] += 1

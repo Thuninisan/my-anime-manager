@@ -50,7 +50,10 @@ async def pre_generate_nfo(
             movie_output_dir = Path(config.MOVIE_HARDLINK_PATH) / tmdb_name
             movie_output_dir.mkdir(parents=True, exist_ok=True)
             from ..metadata.nfo.nfo_xml import generate_movie_nfo
+            video = next(f for f in files if not f.get("is_subtitle"))
+            episode_id = video["episode_mapping"]["bangumi"]["episode_id"] or 0
             nfo_path = generate_movie_nfo(
+                bangumi_episode_id=episode_id,
                 tmdb_id=tmdb_id,
                 bangumi_id=bangumi_id,
                 output_dir=str(movie_output_dir),
@@ -60,6 +63,7 @@ async def pre_generate_nfo(
                 "tmdb_movie_id": tmdb_id,
                 "tmdb_name": tmdb_name,
                 "bangumi_subject_id": bangumi_id,
+                "bangumi_episode_id": episode_id,
             }
             logger.info(
                 "预生成电影 NFO [%s]: %s (tmdb=%d, bangumi=%d)",

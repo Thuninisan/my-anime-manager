@@ -112,7 +112,7 @@ export function BindingDialog({
               {(
                 [
                   ['add', '未收藏时加入在看'],
-                  ['finish', '正片全部看完或独立电影看完时标记作品看过'],
+                  ['finish', '正片全部看完时标记作品看过（含电影，不影响章节同步）'],
                   ['manual', '同步手动标记'],
                   ['undo', '允许取消已看'],
                 ] as const

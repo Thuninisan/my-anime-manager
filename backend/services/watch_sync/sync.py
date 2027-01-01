@@ -56,22 +56,32 @@ async def sync_target(b, item, target, played, preview=False):
     base = f"/users/-/collections/{sid}"
     ep = f"/users/-/collections/-/episodes/{eid}"
     if not eid:
-        if (
-            not played
-            or not p["finish"]
-            or subject == 2
-            or (not subject and not p["add"])
-            or (subject in (4, 5) and p["held"] != "resume")
-        ):
-            return "跳过作品"
+        # 旧电影缺少章节时，仅允许无章节或单正片作品沿用作品级同步。
+        if not played:
+            return "电影无章节映射，不自动撤销作品看过"
+        if subject == 2:
+            return "Bangumi 作品已看过"
+        if not p["finish"]:
+            return "电影缺少章节 ID，且未开启自动标记作品看过，请补写 NFO"
+        if not subject and not p["add"]:
+            return "Bangumi 作品未收藏，已关闭自动添加"
+        if subject in (4, 5) and p["held"] != "resume":
+            return "作品已搁置或抛弃，未允许恢复在看"
+        chapters = await bgm(b, "/episodes", params={"subject_id": sid, "type": 0, "limit": 2})
+        if chapters.get("total") == 0:
+            chapters = await bgm(b, "/episodes", params={"subject_id": sid, "limit": 1})
+            if chapters.get("total") != 0:
+                raise Ambiguous("电影只有特殊章节，请手动选择对应章节")
+        elif chapters.get("total") != 1:
+            raise Ambiguous("电影正片不唯一，请先修正 NFO 章节 ID")
         if not preview:
             await bgm(b, base, method="PATCH" if subject else "POST", json={"type": 2})
         return "作品看过"
     if subject in (4, 5) and p["held"] == "skip":
-        return "跳过搁置或抛弃"
+        return "作品已搁置，策略为跳过" if subject == 4 else "作品已抛弃，策略为跳过"
     if not subject:
         if not played or not p["add"]:
-            return "跳过未收藏"
+            return "Bangumi 未收藏，已关闭自动添加" if played else "Bangumi 未收藏，无需撤销"
         info = await bgm(b, f"/episodes/{eid}", missing=True)
         if not info or info["subject_id"] != sid:
             raise Ambiguous
@@ -82,7 +92,7 @@ async def sync_target(b, item, target, played, preview=False):
     current = await episode(b, sid, eid)
     if played:
         sources.add(item)
-        result = "已有记录" if current == 2 else "标记已看"
+        result = "Bangumi 章节已看过" if current == 2 else "标记已看"
         if preview:
             return result
         if current != 2:
@@ -93,13 +103,15 @@ async def sync_target(b, item, target, played, preview=False):
             owned = True
     else:
         sources.discard(item)
-        result = "保留原状态"
-        if (
-            current == 2
-            and not sources
-            and p["undo"]
-            and (owned or p["undo_mode"] == "all")
-        ):
+        if current != 2:
+            result = "Bangumi 章节未看，无需撤销"
+        elif sources:
+            result = "仍有其他已看视频关联此章节"
+        elif not p["undo"]:
+            result = "已关闭取消已看"
+        elif not owned and p["undo_mode"] != "all":
+            result = "仅允许撤销 MAM 写入的章节记录"
+        else:
             result = "取消已看"
             if not preview:
                 await bgm(b, ep, method="PUT", json={"type": 0})

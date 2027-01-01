@@ -276,6 +276,7 @@ def generate_movie_nfo(
     tmdb_id: int,
     bangumi_id: int = 0,
     output_dir: str = ".",
+    bangumi_episode_id: int = 0,
 ) -> str:
     """Generate a minimal movie.nfo file with TMDB and Bangumi IDs.
 
@@ -306,7 +307,7 @@ def generate_movie_nfo(
     xml = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <movie>
 {tmdb_tag}
-{bangumi_tag + chr(10) if bangumi_tag else ""}{mam_ids(bangumi_id)}</movie>
+{bangumi_tag + chr(10) if bangumi_tag else ""}{mam_ids(bangumi_id, bangumi_episode_id)}</movie>
 """
     _write_nfo(file_path, xml)
     return str(file_path)

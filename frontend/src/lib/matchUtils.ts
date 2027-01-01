@@ -1,5 +1,5 @@
 import { automaticVideoFiles, candidateIds, recommendedId } from './episodeAdapters';
-import type { EpisodeCatalog, CatalogSeason } from '@/types/episode';
+import type { BangumiCatalogEpisode, EpisodeCatalog, CatalogSeason } from '@/types/episode';
 import type { TorrentPreviewResponse } from '@/types/preview';
 import { createEpisodeMapping, catalogSeriesTitle } from './episodeAdapters';
 /** Pure matching utilities — extracted from MatchTable.tsx.
@@ -292,6 +292,11 @@ export function matchEpisodeTitles<T extends { name: string; name_cn?: string }>
     : { status: 'ambiguous', selected: null, candidates: contenders.map(item => item.candidate) };
 }
 
+export function movieEpisode(episodes: BangumiCatalogEpisode[]) {
+  const main = episodes.filter(ep => ep.episode_type === 0);
+  return main.length === 1 ? main[0] : undefined;
+}
+
 function computeIndexedMatches(data: TorrentPreviewResponse, index: 'tmdb' | 'tvdb'): MatchRow[] {
   checkDuplicates(automaticVideoFiles(data.parsed_files || []));
   return automaticVideoFiles(data.parsed_files || []).map(pf => {
@@ -299,11 +304,14 @@ function computeIndexedMatches(data: TorrentPreviewResponse, index: 'tmdb' | 'tv
     const entry = scoped.search_results[pf.show_name];
     const catalog = scoped.episode_catalog;
     if (entry?.media_type === 'movie') {
-      return { mapping: createEpisodeMapping(pf.parsed, recommendedId(entry, 'bangumi'), null, null, null, index),
+      const sid = recommendedId(entry, 'bangumi');
+      const episodes = catalog.bangumi[String(sid)]?.episodes ?? [];
+      const episode = movieEpisode(episodes);
+      return { mapping: createEpisodeMapping(pf.parsed, sid, episode, null, null, index),
         file_name: pf.file_name, torrent_path: pf.torrent_path, show_name: pf.show_name,
         bgm_entry: entry.candidates.bangumi[0]?.title || entry.bangumi_display_name || '-', bgm_ep_name: entry.candidates.bangumi[0]?.title || entry.bangumi_display_name || '-',
         bgm_ep_name_cn: '', tmdb_ep_name: entry.candidates.tmdb[0]?.title || entry.display_name || '-',
-        tmdb_movie_id: recommendedId(entry, 'tmdb') ?? undefined, matched: !!(recommendedId(entry, 'tmdb') && recommendedId(entry, 'bangumi')), media_type: 'movie' };
+        tmdb_movie_id: recommendedId(entry, 'tmdb') ?? undefined, matched: !!(recommendedId(entry, 'tmdb') && sid && (!episodes.length || episode)), media_type: 'movie' };
     }
     const tmdbEpisodes = Object.values(catalog.tmdb || {}).flatMap(seasons =>
       Object.values(seasons).flatMap(season => season.episodes || []));

@@ -1,6 +1,7 @@
 """观看同步管理入口。"""
 
 import json
+import logging
 import secrets
 from hashlib import sha256
 from ipaddress import ip_address, ip_network
@@ -533,8 +534,11 @@ def backfill_nfo():
 def correct_nfo(body: Correction):
     try:
         nfo.correct(body.path, body.version, body.subject, body.episode)
-    except nfo.ERRORS:
-        raise HTTPException(409, "无法修改，请检查文件版本、目录权限和章节 ID") from None
+    except nfo.ERRORS as exc:
+        logging.getLogger(__name__).warning("手动修正 NFO 失败 subject=%s episode=%s：%s",
+                                            body.subject, body.episode, exc)
+        detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else "请检查文件版本、格式和目录权限"
+        raise HTTPException(409, f"无法修改 NFO，{detail}") from exc
     return {}
 
 

@@ -266,9 +266,16 @@ def validate_mapping(snapshot: PreviewContextSnapshot, mapping: EpisodeMapping, 
                 if candidate is None or candidate["media_type"] not in (context["media_type"], "unknown", "special"):
                     raise HTTPException(422, "invalid_resource_identity")
             if context and context["media_type"] == "movie":
-                if provider != "bangumi" or any(v is not None for v in values):
+                if provider != "bangumi":
                     raise ValueError()
-                continue
+                if ref["episode_id"] is None:
+                    if any(v is not None for v in values):
+                        raise ValueError()
+                    if str(series_id) not in snapshot["episode_catalog"]["bangumi"]:
+                        raise HTTPException(422, "电影章节目录未加载，请刷新预览")
+                    if catalog_episodes(snapshot, provider, series_id):
+                        raise HTTPException(422, "bangumi_episode_required")
+                    continue
             if str(series_id) not in snapshot["episode_catalog"][provider]:
                 raise ValueError()
             for field in fields:
@@ -356,6 +363,9 @@ def restore_download_request(body: dict) -> dict:
     selected_resources = [f.get("resource_identity") for f in restored["files"] if not f.get("is_subtitle")]
     movie_ids = {i["tmdb_movie_id"] for i in selected_resources if i and i["media_type"] == "movie"}
     movie_subjects = {i["bangumi_subject_id"] for i in selected_resources if i and i["media_type"] == "movie"}
+    if movie_ids and len({f["episode_mapping"]["bangumi"]["episode_id"] for f in restored["files"]
+                          if not f["is_subtitle"]}) > 1:
+        raise HTTPException(422, "同一份 movie.nfo 不能关联多个章节，请分开下载")
     if movie_ids and len(movie_subjects) > 1:
         raise HTTPException(422, "ambiguous_resource: movie_subject_download")
     if movie_ids and (len(movie_ids) > 1 or any(i and i["media_type"] == "tv" for i in selected_resources)):
@@ -418,7 +428,7 @@ async def augment_preview_session(preview_id: str, revision: int, show_key: str,
             raise HTTPException(422, "invalid_preview_candidate_media_type")
         detail = dict(detail, id=provider_id)
         if not cached:
-            episodes = await bangumi.get_episodes(provider_id, ep_type=None)
+            episodes = await bangumi.get_episodes(provider_id, ep_type=None, strict=True)
             data = {"bangumi": {str(provider_id): {"name": detail.get("name_cn") or detail.get("name", ""),
                 "episodes": [dict(ep, raw_sort=ep.get("sort")) for ep in episodes if ep.get("type") in (0, 1)]}}}
     from ...domain.resource_adapters import provider_candidates

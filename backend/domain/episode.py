@@ -106,6 +106,7 @@ class CatalogSeason(TypedDict):
 
 
 class BangumiCatalogEpisode(BangumiEpisodeRef):
+    episode_type: NotRequired[int]
     name: str
     name_cn: NotRequired[str]
 

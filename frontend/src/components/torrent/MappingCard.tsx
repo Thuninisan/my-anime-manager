@@ -202,9 +202,11 @@ export default function MappingCard({
             </div>
           )}
         </div>
-        {!isMovie && (
+        {isMovie && !currentEps.length ? (
+          <span className="text-xs text-slate-500">暂无章节，仅写入条目 ID</span>
+        ) : (
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">BGM Name</span>
+            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">Bangumi 章节</span>
             <select
               className="text-[11px] py-0.5 px-1 bg-transparent border-slate-200 dark:border-white/10 rounded font-medium max-w-[220px] truncate focus:ring-1 focus:ring-primary/30 cursor-pointer"
               value={row.mapping.bangumi.episode_id ?? ''}
@@ -216,7 +218,7 @@ export default function MappingCard({
               )}
               {currentEps.map((ep) => (
                 <option key={`${i}-bgm-${ep.episode_id}`} value={ep.episode_id}>
-                  E{ep.episode_absolute} {ep.name}{ep.name_cn ? ` / ${ep.name_cn}` : ''}
+                  {ep.episode_type === 1 ? 'SP' : 'E'}{ep.episode_absolute} {ep.name || ('#' + ep.episode_id)}{ep.name_cn ? ` / ${ep.name_cn}` : ''}
                 </option>
               ))}
             </select>

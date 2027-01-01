@@ -181,7 +181,14 @@ async def get_episodes(subject_id: int, ep_type: int | None = 0, *, strict: bool
         if strict:
             res.raise_for_status()
         data = res.json()
+        if strict and (not isinstance(data, dict) or not isinstance(data.get("data"), list)
+                       or type(data.get("total")) is not int):
+            raise ValueError(f"Bangumi 条目 {subject_id} 的章节列表响应无效")
         eps = data.get("data", [])
+        if strict and any(not isinstance(ep, dict) or ep.get("subject_id") != subject_id
+                          or type(ep.get("id")) is not int or ep["id"] <= 0
+                          or type(ep.get("type")) is not int for ep in eps):
+            raise ValueError(f"Bangumi 条目 {subject_id} 的章节归属或标识无效")
         all_eps.extend(eps)
 
         if len(all_eps) >= (data.get("total") or 0):
@@ -190,6 +197,8 @@ async def get_episodes(subject_id: int, ep_type: int | None = 0, *, strict: bool
             break
         offset += limit
 
+    if strict and len(all_eps) != data["total"]:
+        raise ValueError(f"Bangumi 条目 {subject_id} 章节不完整，收到 {len(all_eps)}/{data['total']}")
     # Sort: prefer sort field, ep field as fallback
     all_eps.sort(key=lambda e: (e.get("sort") or e.get("ep") or 0))
     return all_eps
