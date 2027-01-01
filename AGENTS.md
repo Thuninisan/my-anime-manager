@@ -42,3 +42,10 @@ docker compose up -d --build
 - Python 相对导入按包层级计算。保持 `backend` 包、`uvicorn backend.api:app`、Docker 及脚本中的路径一致。
 - 更新版本运行 `python scripts/bump_version.py X.Y.Z`，同步 `backend/__init__.py`、`pyproject.toml`、`frontend/package.json` 和 `Dockerfile`；同时更新 `frontend/package-lock.json` 的根版本。
 - Docker 容器更新可从网页的 Updates 页触发源码拉取、前端重建和重启；基础镜像更新在宿主机运行 `docker compose up -d --build`。
+
+## 功能报错与排查日志
+
+- 功能失败时，后端日志必须能定位具体操作、失败步骤和已知原因。将异常转换为通用提示、HTTP 错误或任务状态前，在保留原始上下文的层级记录一次，沿用现有请求或任务关联 ID，避免重复打印。可预期的失败用 `WARNING`，意外异常用 `ERROR` 并保留脱敏后的异常堆栈。
+- 外部请求失败时记录服务名、HTTP 方法、脱敏接口路径和上游状态码。连接失败、超时、响应解析失败等应记录具体异常类型。区分上游明确返回的原因和推测的排查方向，证据不足时不要断言根因。
+- 例如，验证 Jellyfin 连接时，仅记录“请求失败 (401)”无法区分服务器密钥验证与用户登录。若上游明确返回 `Invalid token`，可记录“观看同步 Jellyfin GET /System/Info HTTP 401：服务返回 Invalid token，请检查 API Key、鉴权方式及代理是否转发 Authorization 头”。仅凭 401 不能判定密钥错误。
+- 日志只提取可安全展示的错误信息。禁止原样输出请求头、请求体、响应正文、含查询参数的 URL、密码、密钥或令牌。用户和媒体标识应脱敏。修改错误处理后，验证失败日志能定位问题且不泄露敏感信息。
