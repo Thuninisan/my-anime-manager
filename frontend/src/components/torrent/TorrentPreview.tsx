@@ -186,7 +186,7 @@ export default function TorrentPreview({
       </div>
 
       {/* ── Body ── */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar p-8 pb-32">
+      <div className="flex-1 p-8 pb-32">
         {/* ── Stats cards ── */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
           <div className="bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark p-4 rounded-xl shadow-sm">

@@ -1,3 +1,4 @@
+import { Dialog } from '@base-ui/react/dialog';
 import type { TorrentPreviewResponse } from '@/types/preview';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import TorrentUpload from '@/components/torrent/TorrentUpload';
@@ -171,24 +172,23 @@ export default function TorrentPage() {
 
       {/* ── Preview Overlay ── */}
       {showOverlay && (
-        <div className="fixed inset-0 z-40 flex">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-            onClick={handleClosePreview}
-          />
-
-          {/* Slide-over panel */}
-          <div className="relative ml-64 flex-1 bg-background overflow-y-auto custom-scrollbar shadow-2xl">
-            <TorrentPreview
-              replaceBangumiId={replacement?.replaceBangumiId}
-              searchResult={searchResult}
-              onPreviewChange={setSearchResult}
-              onClose={handleClosePreview}
-              onTorrentAdded={() => void refreshCollections()}
-            />
-          </div>
-        </div>
+        <Dialog.Root open onOpenChange={(open) => { if (!open) handleClosePreview(); }}>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
+            <Dialog.Popup
+              aria-label="种子匹配预览"
+              className="fixed inset-y-0 right-0 left-64 z-40 overflow-y-auto overscroll-contain custom-scrollbar bg-background shadow-2xl"
+            >
+              <TorrentPreview
+                replaceBangumiId={replacement?.replaceBangumiId}
+                searchResult={searchResult}
+                onPreviewChange={setSearchResult}
+                onClose={handleClosePreview}
+                onTorrentAdded={() => void refreshCollections()}
+              />
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
       )}
     </>
   );
