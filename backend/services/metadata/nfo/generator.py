@@ -12,6 +12,48 @@ from ...media.paths import format_download_path
 logger = logging.getLogger(__name__)
 
 
+def _title_text(value, provider_id=None) -> str:
+    # 只排除占位值和对应来源的 ID，保留其他纯数字片名。
+    text = value.strip() if isinstance(value, str) else ""
+    return "" if text.lower() in {"0", "none", "null", str(provider_id)} else text
+
+
+async def _series_titles(ctx, show, subject, tvdb, tmdb_id, bgm_id, tvdb_id, series_name, directory):
+    tmdb = _title_text(show.get("title"), tmdb_id)
+    tmdb_original = _title_text(show.get("original_title"), tmdb_id)
+    bgm = _title_text(subject.get("name_cn"), bgm_id)
+    bgm_original = _title_text(subject.get("name"), bgm_id)
+    tvdb_original = _title_text(tvdb.get("name"), tvdb_id)
+
+    async def tvdb_name(language):
+        try:
+            data = await ctx.get_tvdb_series_translation(tvdb_id, language)
+            return _title_text(data.get("name"), tvdb_id)
+        except Exception:
+            logger.exception("获取 TVDB 作品标题失败：作品=%s，语言=%s", tvdb_id, language)
+            return ""
+
+    tvdb_cn = ""
+    if tvdb_id and not (tmdb or bgm):
+        tvdb_cn = await tvdb_name("zho")
+    if tvdb_id and not (tmdb_original or bgm_original or tvdb_original):
+        tvdb_original = await tvdb_name("jpn")
+
+    originals = [(tmdb_original, "TMDB 原名"), (bgm_original, "Bangumi 原名"),
+                 (tvdb_original, "TVDB 日文")]
+    titles = [(tmdb, "TMDB zh-CN"), (bgm, "Bangumi 中文"), (tvdb_cn, "TVDB 中文"),
+              originals[1], originals[0], originals[2]]
+    title, source = next(((v, src) for v, src in titles if v), ("", ""))
+    if not title:
+        for value, label in ((series_name, "作品名称"), (directory, "目录名")):
+            text = _title_text(value)
+            if text and text not in {str(tmdb_id), str(bgm_id), str(tvdb_id)}:
+                title, source = text, label
+                break
+    original, original_source = next(((v, src) for v, src in originals if v), (title, source))
+    return title, source, original, original_source
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # Batch NFO generator — torrent pre-download orchestration
 # ═══════════════════════════════════════════════════════════════════════
@@ -109,7 +151,6 @@ async def batch_nfo_generator(
     tmdb_show_cache: dict[int, dict] = {}
 
     # BGM subject names and full subject data
-    bgm_subject_cache: dict[int, str] = {}
     bgm_subject_data_cache: dict[int, dict] = {}
 
     # BGM episodes
@@ -123,10 +164,9 @@ async def batch_nfo_generator(
         # Also fetch subject name + full data
         try:
             subject = await metadata_ctx.get_bgm_subject(bgm_id)
-            bgm_subject_cache[bgm_id] = subject.get("name_cn") or subject.get("name", str(bgm_id))
             bgm_subject_data_cache[bgm_id] = subject
         except Exception:
-            bgm_subject_cache[bgm_id] = str(bgm_id)
+            logger.exception("获取 Bangumi 作品信息失败：作品=%s", bgm_id)
 
     # TVDB series
     async def _fetch_tvdb(tid: int):
@@ -200,9 +240,15 @@ async def batch_nfo_generator(
 
         # ── Resolve metadata from caches ──
         show = tmdb_show_cache.get(tmdb_id, {})
-        tmdb_title = show.get("title", str(tmdb_id))
-        if refresh_results is not None and not show.get("title"):
-            tmdb_title = series_name or tvdb_cache.get(tvdb_id, {}).get("name") or bgm_subject_cache.get(bgm_id, str(bgm_id))
+        subject = bgm_subject_data_cache.get(bgm_id, {})
+        directory = Path(ep["download_path"]).parent.parent.name if ep.get("download_path") else ""
+        show_title, title_source, original_title, original_source = await _series_titles(
+            metadata_ctx, show, subject, tvdb_cache.get(tvdb_id, {}), tmdb_id, bgm_id, tvdb_id,
+            series_name, directory)
+        if not show_title:
+            raise ValueError(f"{ep_context} 缺少有效作品名称，无法生成 NFO")
+        bgm_subject_name = (_title_text(subject.get("name_cn"), bgm_id)
+                            or _title_text(subject.get("name"), bgm_id) or show_title)
 
         # Raw provider payloads stop at the catalog compatibility boundary.
         season_map = metadata_ctx.tmdb_season_maps.get((tmdb_id, "zh-CN"), {})
@@ -227,17 +273,17 @@ async def batch_nfo_generator(
         bangumi_ep_val = mapping["bangumi"]["episode_number"]
         resolved = await resolve_nfo_episode(
             mapping, candidates,
-            show_name=bgm_subject_cache.get(bgm_id) or tmdb_title,
+            show_name=bgm_subject_name,
             context=ep_context, metadata_ctx=metadata_ctx,
         )
         still_source = resolved["provenance"]["still_path"]
 
         # ── Compute paths via template ──
         sub = {
-            "name": tmdb_title,
-            "series_name": series_name or tmdb_title,
+            "name": show_title,
+            "series_name": series_name or show_title,
             "bgm": {
-                "subject_name": tmdb_title,
+                "subject_name": show_title,
                 "season": 1,
             },
             "tvdb": {"season": tvdb_season if tvdb_season is not None else tmdb_season},
@@ -252,7 +298,7 @@ async def batch_nfo_generator(
                 template, sub,
                 bangumi_sort=bangumi_episode_sort, bangumi_ep=int(bangumi_ep_val if bangumi_ep_val is not None else 0),
                 tvdb_episode=tvdb_episode_number, tmdb_episode=tmdb_ep_num,
-                tmdb_title=tmdb_title,
+                tmdb_title=show_title,
             ).lstrip("/")
             file_stem = Path(rel_path).stem
             season_dir = Path(pre_path) / Path(rel_path).parent
@@ -271,9 +317,7 @@ async def batch_nfo_generator(
         if show_key not in seen_show:
             seen_show.add(show_key)
             show_nfo_exists = (show_dir / "tvshow.nfo").exists()
-            if not show_nfo_exists:
-                logger.info("NFO [%s tvshow.nfo] 标题/原名：TMDB；简介：中文解析；TMDB ID：TMDB；TVDB ID：TVDB", show_dir)
-            if refresh_results is not None and not show.get("title"):
+            if refresh_results is not None and title_source in {"作品名称", "目录名"}:
                 refresh_results.append({"kind": "show", "path": str(show_dir / "tvshow.nfo"),
                                         "status": "failed", "message": "未获取到作品元数据，已保留原 NFO"})
             elif overwrite_assets or not show_nfo_exists:
@@ -281,10 +325,13 @@ async def batch_nfo_generator(
                     tmdb_id=tmdb_id, tvdb_id=tvdb_id, metadata_ctx=metadata_ctx,
                     context=f"{show_dir} tvshow.nfo")
                 show_plot = retain_existing_plot(show_plot, show_dir / "tvshow.nfo")
+                logger.info("NFO [%s tvshow.nfo] 标题=%s；原名=%s；简介=%s；TMDB ID=%s；TVDB ID=%s",
+                            show_dir, title_source, original_source, show_plot.source,
+                            tmdb_id or "未匹配", tvdb_id or "未匹配")
                 written = write_file("show", show_dir / "tvshow.nfo", generate_tv_show_nfo,
                     plot_result=show_plot,
-                    title=show.get("title", str(tmdb_id)),
-                    original_title=show.get("original_title", ""),
+                    title=show_title,
+                    original_title=original_title,
                     plot=show_plot.text,
                     output_dir=str(show_dir),
                     tvdb_id=tvdb_id,
@@ -294,11 +341,6 @@ async def batch_nfo_generator(
                 nfo_count += int(bool(written) and (overwrite_assets or not show_nfo_exists))
             imgs = await download_show_images(tmdb_id, str(show_dir)) if download_images and tmdb_id else {}
             img_count += sum(1 for v in imgs.values() if v)
-
-        # BGM subject name (for season.nfo originaltitle)
-        bgm_subject_name = bgm_subject_cache.get(bgm_id, tmdb_title)
-        if refresh_results is not None and bgm_id not in bgm_subject_data_cache:
-            bgm_subject_name = tmdb_title
 
         # ── season.nfo + poster (once per season_dir) ──
         season_key = str(season_dir.resolve()) if refresh_results is not None else str(season_dir)
@@ -365,12 +407,11 @@ async def batch_nfo_generator(
             "context": ep_context,
             "title_source": resolved["provenance"]["title"],
             "plot_source": resolved["provenance"]["plot"],
-            "show": show,
+            "show_title": show_title,
             "bgm_subject_name": bgm_subject_name,
             "resolved": resolved,
             "season_dir": str(season_dir),
             "file_stem": file_stem,
-            "tmdb_series_id": tmdb_id,
             "has_thumb": bool(still),
             "thumb_metadata_complete": all(candidates.get(provider) for provider in ("tmdb", "tvdb")
                                            if mapping[provider]["series_id"] is not None),
@@ -417,7 +458,7 @@ async def batch_nfo_generator(
                         "已下载" if thumb_path else "无")
         written = write_file("episode", Path(rec["season_dir"]) / f"{rec['file_stem']}.nfo",
             write_resolved_episode_nfo, episode=rec["resolved"],
-            show_name=rec["show"].get("title") or (series_name or rec["bgm_subject_name"] if refresh_results is not None else str(rec["tmdb_series_id"])),
+            show_name=rec["show_title"],
             bangumi_subject_name=rec["bgm_subject_name"],
             thumb_path=Path(thumb_path).name if thumb_path else "",
             output_dir=rec["season_dir"], file_stem=rec["file_stem"], overwrite=overwrite,
