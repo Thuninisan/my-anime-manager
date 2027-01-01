@@ -83,7 +83,7 @@ def library_plan(item, directory, metadata, root):
                 episode=dict(mapping=mapping, metadata=details, season_number=season, episode_number=number))
 
 
-def write_plan(plan, *, overwrite=False):
+async def write_plan(plan, *, overwrite=False, metadata_ctx=None):
     folder = Path(plan["folder"])
     episode = plan["episode"]
     sid = episode["mapping"]["bangumi"]["subject_id"]
@@ -94,10 +94,25 @@ def write_plan(plan, *, overwrite=False):
                                title=title, plot=plan["summary"], overwrite=overwrite)
             return
     else:
+        from ..metadata.context import MetadataContext
+        from ..metadata.plots import resolve_season_plot, resolve_series_plot
+        ctx = metadata_ctx or MetadataContext()
+        mapping = episode["mapping"]
         season = episode["season_number"]
-        generate_tv_show_nfo(title, title, plan["summary"], str(folder.parent))
-        generate_season_nfo(f"Season {season:02d}", "", plan["summary"], plan["premiered"],
-                            season, sid, str(folder))
+        if not (folder.parent / "tvshow.nfo").exists():
+            show_plot = await resolve_series_plot(
+                tmdb_id=mapping["tmdb"]["series_id"], tvdb_id=mapping["tvdb"]["series_id"],
+                title=title, season=season, bangumi_id=sid, bangumi_summary=plan["summary"], metadata_ctx=ctx,
+                context=str(folder.parent / "tvshow.nfo"))
+            if show_plot.text:
+                generate_tv_show_nfo(title, title, show_plot.text, str(folder.parent))
+        if not (folder / "season.nfo").exists():
+            season_plot = await resolve_season_plot(
+                plan["summary"], title=title, season=season, bangumi_id=sid, metadata_ctx=ctx,
+                context=str(folder / "season.nfo"))
+            if season_plot.text:
+                generate_season_nfo(f"Season {season:02d}", "", season_plot.text, plan["premiered"],
+                                    season, sid, str(folder))
     generate_episode_nfo(episode, show_name=title, bangumi_subject_name=title, output_dir=str(folder),
                          file_stem=plan["stem"], preserve_file_stem=True, episode_ids=plan["ids"], overwrite=overwrite)
 

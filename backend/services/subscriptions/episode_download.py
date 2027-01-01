@@ -206,7 +206,7 @@ async def _generate_nfo(bangumi_id, sort, target, mapping, series_name, overwrit
         async with write_lock:
             if plan:
                 from ..media.library import movie_images, write_plan
-                write_plan(plan, overwrite=overwrite)
+                await write_plan(plan, overwrite=overwrite, metadata_ctx=metadata_ctx)
                 await movie_images(plan, set())
                 return
             summary = await batch_nfo_generator(

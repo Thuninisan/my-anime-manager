@@ -16,7 +16,7 @@ async def pre_generate_nfo(preview_snapshot, files, torrent_name, hardlink_root,
             continue
         if plan := item.get("library_plan"):
             try:
-                write_plan(plan)
+                await write_plan(plan)
                 await movie_images(plan, seen)
             except Exception:
                 logger.exception("预生成 NFO 失败，整理时重试 %s/%s", plan["folder"], plan["stem"])
@@ -59,7 +59,7 @@ async def retry_metadata(processing, linked):
         if path not in linked:
             continue
         if operation.get("retry_plan"):
-            write_plan(operation["retry_plan"])
+            await write_plan(operation["retry_plan"])
         elif "retry_series" in operation:
             mapping = operation["episode_mapping_snapshot"]["episode_mapping"]
             media = str(path).removesuffix(".mam-bd-pending")

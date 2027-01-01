@@ -3,6 +3,7 @@
 import asyncio
 import difflib
 import logging
+import re
 import unicodedata
 
 from ...clients.deepseek import chat
@@ -145,6 +146,21 @@ def _kana_chars(text: str) -> int:
     )
 
 
+def usable_synopsis(value: str | None) -> str:
+    """过滤平台的缺省提示，避免把翻译邀请当作剧情。"""
+    text = (value or "").strip()
+    normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    if re.fullmatch(r"(?:n/a|none|null|tba|暂无(?:剧情)?(?:简介|介绍|概要)|"
+                    r"(?:概要|简介)尚未翻译.*|请输入翻译版本.*|"
+                    r"(?:概要|あらすじ)は(?:まだ)?(?:翻訳されていません|登録されていません|ありません).*|"
+                    r"no (?:overview|synopsis)(?: available)?|"
+                    r"(?:this|the) overview has not been translated.*|"
+                    r"we (?:don't|don’t|do not) have an overview.*|"
+                    r"help us expand our database.*)[。.!！]?", normalized):
+        return ""
+    return text
+
+
 def is_chinese_plot(text: str) -> bool:
     """Conservative script check, not a language detector.
 
@@ -215,6 +231,9 @@ async def translate_synopsis_to_zh(text: str, *, scope: str = "episode") -> str:
             )
             continue
 
+        if scope in {"series", "season"} and not usable_synopsis(translated):
+            logger.warning("DeepSeek %s 简介返回占位文本，跳过缓存并重试：第 %d 次", scope, attempt)
+            continue
         if _looks_untranslated(text, translated):
             logger.warning(
                 "DeepSeek output still looks Japanese on attempt %d/%d "

@@ -23,7 +23,7 @@ from ..metadata.providers import bangumi as bangumi_service
 from ...domain.bangumi_chain import find_target_entry
 from ..metadata.nfo.images import download_season_poster, download_show_images
 from ..metadata.nfo.nfo_xml import generate_season_nfo, generate_tv_show_nfo
-from ..metadata.plots import PlotResolution, resolve_season_plot, resolve_series_plot
+from ..metadata.plots import resolve_season_plot, resolve_series_plot
 from ...utils.torrent_parser import parse_qbit_file_list
 from ...utils.torrent_file_reader import read_torrent_file_list
 
@@ -610,7 +610,6 @@ async def generate_metadata_collection(
     original_zh = tvshow["original_title"]
     title_source = original_source = "预览数据"
     show_nfo_exists = (Path(output_root) / "tvshow.nfo").exists()
-    show_plot = PlotResolution()
     if not show_nfo_exists:
         try:
             detail_zh = await metadata_ctx.get_tmdb_detail(tvshow["tmdb_series_id"], "zh-CN")
@@ -622,22 +621,23 @@ async def generate_metadata_collection(
                 original_source = "TMDB zh-CN"
         except Exception:
             logger.warning("NFO [%s tvshow.nfo] 获取中文标题失败，使用预览数据", output_root, exc_info=True)
+        # 多季合集取首个正剧季的当前条目，只有特别篇时取特别篇。
+        first = min(seasons, key=lambda k: (int(k) == 0, int(k)), default=None)
+        current = seasons.get(first, {})
         show_plot = await resolve_series_plot(
+            title=title_zh, season=int(first) if first is not None else None,
+            bangumi_id=current.get("bgm_id"), bangumi_summary=current.get("bgm_plot", ""),
             tmdb_id=tvshow["tmdb_series_id"], tvdb_id=tvshow.get("tvdb_series_id") or 0,
             metadata_ctx=metadata_ctx, context=f"{output_root} tvshow.nfo")
-    nfo_path = generate_tv_show_nfo(
-        title=title_zh,
-        original_title=original_zh,
-        plot=show_plot.text,
-        output_dir=output_root,
-        tvdb_id=tvshow.get("tvdb_series_id", 0),
-        tmdb_id=tvshow["tmdb_series_id"],
-    )
-    if not show_nfo_exists:
-        logger.info("NFO [%s] 字段来源：标题=%s；原名=%s；简介=%s；TMDB ID=TMDB；TVDB ID=TVDB",
-                    nfo_path, title_source, original_source, show_plot.source)
-    logger.debug(f"   ✅ tvshow.nfo: {nfo_path}")
-    summary["nfoGenerated"] += 1
+        if show_plot.text:
+            nfo_path = generate_tv_show_nfo(
+                title=title_zh, original_title=original_zh, plot=show_plot.text,
+                output_dir=output_root, tvdb_id=tvshow.get("tvdb_series_id", 0),
+                tmdb_id=tvshow["tmdb_series_id"],
+            )
+            logger.info("NFO [%s] 字段来源：标题=%s；原名=%s；简介=%s",
+                        nfo_path, title_source, original_source, show_plot.source)
+            summary["nfoGenerated"] += 1
 
     # ── Show-level images ───────────────────────────────────────────
     logger.debug("🖼️ 下载节目图片...")
@@ -659,23 +659,14 @@ async def generate_metadata_collection(
                 summary["imagesDownloaded"] += 1
 
         season_nfo_exists = (Path(season_dir) / "season.nfo").exists()
-        season_plot = PlotResolution()
-        if not season_nfo_exists:
-            # 输出季号可能经过重排，只使用唯一且明确的 TMDB 季映射。
-            tmdb_coordinates = {
-                (mappings[name]["tmdb"]["series_id"], mappings[name]["tmdb"]["season_number"])
-                for name, episode in episodes.items()
-                if episode["season_number"] == season_number
-                and mappings[name]["tmdb"]["series_id"]
-                and mappings[name]["tmdb"]["season_number"] is not None
-            }
-            tmdb_id, tmdb_season = next(iter(tmdb_coordinates)) if len(tmdb_coordinates) == 1 else (0, None)
-            if len(tmdb_coordinates) > 1:
-                logger.warning("NFO [%s 简介] 包含多个 TMDB 季，跳过 TMDB 季简介", season_dir)
-            season_plot = await resolve_season_plot(
-                season.get("bgm_plot", ""), tmdb_id=tmdb_id, tmdb_season=tmdb_season,
-                bangumi_id=season["bgm_id"], metadata_ctx=metadata_ctx,
-                context=f"{season_dir} season.nfo")
+        if season_nfo_exists:
+            continue
+        season_plot = await resolve_season_plot(
+            title=title_zh, season=season_number,
+            bangumi_summary=season.get("bgm_plot", ""), bangumi_id=season["bgm_id"], metadata_ctx=metadata_ctx,
+            context=f"{season_dir} season.nfo")
+        if not season_plot.text:
+            continue
         nfo = generate_season_nfo(
             title=season["bgm_title"],
             original_title=season["bgm_original"],
@@ -685,9 +676,8 @@ async def generate_metadata_collection(
             bangumi_id=season["bgm_id"],
             output_dir=season_dir,
         )
-        if not season_nfo_exists:
-            logger.info("NFO [%s] 字段来源：标题/原名/ID/播出日期=Bangumi；简介=%s",
-                        nfo, season_plot.source or "空简介")
+        logger.info("NFO [%s] 字段来源：标题/原名/ID/播出日期=Bangumi；简介=%s",
+                    nfo, season_plot.source)
         logger.debug(f"   📄 Season {season_number} nfo → {nfo}")
         summary["nfoGenerated"] += 1
 

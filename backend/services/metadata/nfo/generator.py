@@ -107,6 +107,12 @@ async def batch_nfo_generator(
     template = path_template if path_template is not None else config.RSS_PATH_TEMPLATE
 
     def write_file(kind, path, writer, *, plot_result=None, **kwargs):
+        if plot_result is not None and not plot_result.text:
+            message = "没有有效简介，跳过写入并保留已有文件"
+            logger.warning("NFO [%s] %s", path, message)
+            if refresh_results is not None:
+                refresh_results.append({"kind": kind, "path": str(path), "status": "failed", "message": message})
+            return None
         if refresh_results is None:
             return writer(**kwargs)
         try:
@@ -120,18 +126,16 @@ async def batch_nfo_generator(
                   "message": "已覆盖" if existed else "已生成"}
         if plot_result is not None:
             result.update(plot_source=plot_result.source, plot_status=plot_result.status)
-            if plot_result.status in {"preserved", "failed", "missing"}:
-                result["message"] += "；" + {
-                    "preserved": "新简介不可用，已保留旧中文简介",
-                    "failed": "中文简介补全失败，简介留空",
-                    "missing": "没有可用简介，简介留空",
-                }[plot_result.status]
+            if plot_result.status == "generated":
+                result["message"] += "；简介由 DeepSeek 生成"
+            elif plot_result.status == "original":
+                result["message"] += "；翻译不可用，已使用 Bangumi 原文"
         refresh_results.append(result)
         return output
 
     from ....domain.episode_metadata_adapters import metadata_candidates_from_catalogs
     from ..resolution import resolve_nfo_episode
-    from ..plots import retain_existing_plot, resolve_series_plot, resolve_season_plot
+    from ..plots import resolve_series_plot, resolve_season_plot
     mappings = [episode["episode_mapping"] for episode in episodes]
 
     # ── Phase 1: Collect already determined identities ───────────────
@@ -241,6 +245,10 @@ async def batch_nfo_generator(
         # ── Resolve metadata from caches ──
         show = tmdb_show_cache.get(tmdb_id, {})
         subject = bgm_subject_data_cache.get(bgm_id, {})
+        bangumi_summary = subject.get("summary") or ""
+        if not bangumi_summary and metadata_ctx.preview_snapshot:
+            catalog = metadata_ctx.preview_snapshot.get("episode_catalog", {}).get("bangumi", {})
+            bangumi_summary = catalog.get(str(bgm_id), {}).get("summary") or ""
         directory = Path(ep["download_path"]).parent.parent.name if ep.get("download_path") else ""
         show_title, title_source, original_title, original_source = await _series_titles(
             metadata_ctx, show, subject, tvdb_cache.get(tvdb_id, {}), tmdb_id, bgm_id, tvdb_id,
@@ -312,6 +320,8 @@ async def batch_nfo_generator(
                 raise ValueError("模板缺少作品目录，无法安全确定剧集 NFO 输出位置")
         season_dir.mkdir(parents=True, exist_ok=True)
 
+        effective_tvdb_season = tvdb_season if tvdb_season is not None else tmdb_season
+
         # ── tvshow.nfo + images (once per show_dir) ──
         show_key = str(show_dir.resolve()) if refresh_results is not None else str(show_dir)
         if show_key not in seen_show:
@@ -322,9 +332,10 @@ async def batch_nfo_generator(
                                         "status": "failed", "message": "未获取到作品元数据，已保留原 NFO"})
             elif overwrite_assets or not show_nfo_exists:
                 show_plot = await resolve_series_plot(
-                    tmdb_id=tmdb_id, tvdb_id=tvdb_id, metadata_ctx=metadata_ctx,
+                    title=show_title, season=effective_tvdb_season,
+                    tmdb_id=tmdb_id, tvdb_id=tvdb_id, bangumi_id=bgm_id,
+                    bangumi_summary=bangumi_summary, metadata_ctx=metadata_ctx,
                     context=f"{show_dir} tvshow.nfo")
-                show_plot = retain_existing_plot(show_plot, show_dir / "tvshow.nfo")
                 logger.info("NFO [%s tvshow.nfo] 标题=%s；原名=%s；简介=%s；TMDB ID=%s；TVDB ID=%s",
                             show_dir, title_source, original_source, show_plot.source,
                             tmdb_id or "未匹配", tvdb_id or "未匹配")
@@ -346,15 +357,14 @@ async def batch_nfo_generator(
         season_key = str(season_dir.resolve()) if refresh_results is not None else str(season_dir)
         if season_key not in seen_season:
             seen_season.add(season_key)
-            effective_tvdb_season = tvdb_season if tvdb_season is not None else tmdb_season
 
             season_nfo_exists = (season_dir / "season.nfo").exists()
             if overwrite_assets or not season_nfo_exists:
                 season_plot = await resolve_season_plot(
-                    tmdb_id=tmdb_id, tmdb_season=tmdb_season, bangumi_id=bgm_id,
+                    title=show_title, season=effective_tvdb_season,
+                    bangumi_id=bgm_id, bangumi_summary=bangumi_summary,
                     metadata_ctx=metadata_ctx, context=f"{season_dir} season.nfo")
-                season_plot = retain_existing_plot(season_plot, season_dir / "season.nfo")
-                logger.info("NFO [%s season.nfo] 标题/季号：季映射；原名/Bangumi ID：Bangumi；播出日期：TMDB", season_dir)
+                logger.info("NFO [%s season.nfo] 标题/季号：季映射；原名/Bangumi ID：Bangumi；播出日期：TMDB；简介=%s", season_dir, season_plot.source)
                 written = write_file("season", season_dir / "season.nfo", generate_season_nfo,
                     plot_result=season_plot,
                     title=f"Season {effective_tvdb_season}",
