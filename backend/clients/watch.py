@@ -23,7 +23,7 @@ class Remote(HTTPException):
         super().__init__(502, f"{site} 请求失败 ({status})")
 
 
-async def call(site, url, headers, method="GET", missing=False, **kwargs):
+async def call(site, url, headers, method="GET", missing=False, read_json=False, **kwargs):
     try:
         async with AsyncExitStack() as stack:
             if site == "Bangumi":
@@ -45,7 +45,7 @@ async def call(site, url, headers, method="GET", missing=False, **kwargs):
             if not r.is_success:
                 delay = r.headers.get("retry-after", "")
                 raise Remote(site, r.status_code, int(delay) if delay.isdigit() else 0)
-            return r.json() if method == "GET" else None
+            return r.json() if method == "GET" or read_json else None
     except (httpx.HTTPError, ValueError, UnicodeError):
         raise Remote(site, 503) from None
 
@@ -95,3 +95,22 @@ async def items(server, b):
             offset += len(page["Items"])
             if not page["Items"] or offset >= page["TotalRecordCount"]:
                 break
+
+
+async def authenticate(server, username, password):
+    """用独立设备会话验证身份，验证后注销，不持久化登录凭据。"""
+    from uuid import uuid4
+
+    auth = f'MediaBrowser Client="MAM", Device="MAM", DeviceId="{uuid4().hex}", Version="1.0"'
+    info = await call(
+        "Jellyfin", server.url + "/Users/AuthenticateByName",
+        {"Authorization": auth}, "POST", read_json=True,
+        json={"Username": username, "Pw": password},
+    )
+    await call(
+        "Jellyfin", server.url + "/Sessions/Logout",
+        {"X-Emby-Token": info["AccessToken"]}, "POST",
+    )
+    if guid(info["ServerId"]) != server.server:
+        raise HTTPException(409, "Jellyfin 服务器身份已变化")
+    return guid(info["User"]["Id"]), info["User"]["Name"]

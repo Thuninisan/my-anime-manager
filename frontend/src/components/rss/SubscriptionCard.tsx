@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import { useState } from 'react';
 import type { SubscriptionOut } from '@/types/preview';
 
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export default function SubscriptionCard({ subscription: s, onOpenHistory, onUnsubscribe, onActivate, onEditMapping }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   const rangeStart = s.bgm?.sortrange?.[0] ?? 1;
   const totalEps = s.bgm?.sortrange ? s.bgm.sortrange[1] - rangeStart + 1 : 0;
   const downloaded = s.downloaded_count || 0;
@@ -79,7 +81,7 @@ export default function SubscriptionCard({ subscription: s, onOpenHistory, onUns
               <path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z" />
             </svg>
           </button>
-          {isActive ? (
+          {isActive ? isAdmin && (
             <button
               className="bg-card text-destructive p-3 rounded-full shadow-md hover:bg-destructive hover:text-destructive-foreground transition-colors cursor-pointer"
               onClick={(e) => { e.stopPropagation(); onUnsubscribe(s.bangumi_id, s); }}

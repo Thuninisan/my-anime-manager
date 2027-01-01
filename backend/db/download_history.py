@@ -1,9 +1,11 @@
 """RSS download history and episode coordinates stored in one table."""
 
+from datetime import datetime
+
 from sqlalchemy import delete, select
 
 from .connection import new_session
-from .models import DownloadEpisode
+from .models import DownloadEpisode, Subscription, SubscriptionFeed
 from .download_episode_mapping import as_dict
 
 FIELDS = ("guid", "source", "pub_date", "info_hash", "at", "download_path", "fail_count")
@@ -48,3 +50,31 @@ def clear(bangumi_id: int):
         from .mapping_changes import ensure_idle_in_session
         ensure_idle_in_session(session, bangumi_id)
         return session.execute(delete(DownloadEpisode).where(DownloadEpisode.bangumi_id == bangumi_id)).rowcount
+
+
+def finish_source_removal(bangumi_id: int, source: str, episode_numbers, *, last_source: bool):
+    """文件清理完成后，在同一事务中移除历史和来源配置。"""
+    with new_session() as session, session.begin():
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        from .mapping_changes import ensure_idle_in_session
+        ensure_idle_in_session(session, bangumi_id)
+        session.execute(delete(DownloadEpisode).where(
+            DownloadEpisode.bangumi_id == bangumi_id,
+            DownloadEpisode.episode_number.in_([int(number) for number in episode_numbers]),
+        ))
+        if last_source:
+            session.execute(delete(SubscriptionFeed).where(SubscriptionFeed.bangumi_id == bangumi_id))
+            session.execute(delete(Subscription).where(Subscription.bangumi_id == bangumi_id))
+        else:
+            feed = session.get(SubscriptionFeed, (bangumi_id, source))
+            if feed:
+                feed.rss_url = ""
+                feed.subgroup_id = 0
+                feed.subgroup_name = ""
+                feed.offset = None
+                feed.filter_tags = []
+                feed.exclude_patterns = []
+                feed.extra_data = {}
+            sub = session.get(Subscription, bangumi_id)
+            if sub:
+                sub.updated_at = datetime.now().isoformat(timespec="seconds")

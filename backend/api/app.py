@@ -12,9 +12,8 @@ from time import perf_counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, data
@@ -31,16 +30,17 @@ from ..services.subscriptions import episode_download
 from ..services.resources import worker as resource_worker
 from ..services.torrent import recovery as torrent_recovery
 from ..services.system import directory_tasks
-from .routes_watch import router as watch_router
+from .routes_auth import admin, business_access, prepare_setup, router as auth_router
+from .routes_watch import router as watch_router, webhook_router
 from ..services.watch_sync.worker import worker as watch_worker
 from .routes_downloader import router as downloader_router
 from .routes_discovery import router as discovery_router
 from .routes_explore import router as explore_router
 from .routes_history import router as history_router
-from .routes_rss import router as rss_router
+from .routes_rss import router as rss_router, poster_router
 from .routes_resources import router as resources_router
 from .routes_settings import router as settings_router
-from .routes_system import router as system_router
+from .routes_system import router as system_router, frontend_router
 from .routes_torrent import router as torrent_router
 
 configure_logging()
@@ -56,6 +56,7 @@ async def lifespan(_app: FastAPI):
     # Initialize the database before workers start.
     await asyncio.to_thread(data.mapping_count)
     await asyncio.to_thread(mapping_change_store.initialize)
+    await asyncio.to_thread(prepare_setup)
     nfo_refresh.initialize()
     # Mount static assets after all routes are registered (production mode)
     if _frontend_dist.exists() and _frontend_dist.is_dir():
@@ -142,33 +143,27 @@ async def log_request_context(request, call_next):
                     (perf_counter() - started) * 1000)
         return response
 
-app.include_router(settings_router)
-app.include_router(watch_router)
-app.include_router(explore_router)
-app.include_router(discovery_router)
-app.include_router(downloader_router)
-app.include_router(torrent_router)
-app.include_router(rss_router)
-app.include_router(history_router)
-app.include_router(resources_router)
+app.include_router(auth_router)
+app.include_router(webhook_router)
+for business in (
+    poster_router, explore_router, watch_router, discovery_router,
+    torrent_router, rss_router, history_router, resources_router,
+):
+    app.include_router(business, dependencies=[Depends(business_access)])
+for protected in (settings_router, downloader_router, system_router):
+    app.include_router(protected, dependencies=[Depends(admin)])
 
-# ═══════════════════════════════════════════════════════════════════════
-# CORS — allow frontend dev servers
-# ═══════════════════════════════════════════════════════════════════════
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:3000",
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
-)
+@app.middleware("http")
+async def browser_origin(request: Request, call_next):
+    # 前端与 API 同源，开发环境通过 Vite 代理转发。
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}:
+            return JSONResponse({"detail": "不允许跨来源写入"}, status_code=403)
+    result = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        result.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @app.get("/")
@@ -183,19 +178,7 @@ async def root():
             headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
         )
 
-    watch = directory_tasks.watch_status()
-    return {
-        "service": "My Anime Manager",
-        "version": __version__,
-        "docs": "/docs",
-        "watch": {
-            "running": watch["running"],
-            "dir": watch["dir"],
-            "processed": watch["processed"],
-            "failed": watch["failed"],
-        },
-    }
+    return {"service": "My Anime Manager", "version": __version__}
 
 
-# System routes (scan, watch, update, SPA) — MUST be last
-app.include_router(system_router)
+app.include_router(frontend_router)

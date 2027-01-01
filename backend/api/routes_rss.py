@@ -4,10 +4,11 @@ import asyncio
 import json as _json
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
+from .routes_auth import admin, current
 from .. import config, data
 from ..clients import bangumi as bgm_client
 from ..clients import mikan as mikan_client
@@ -45,6 +46,7 @@ from ..db.mapping_changes import MappingConflict
 from ..services.mappings import changes as mapping_changes
 
 router = APIRouter()
+poster_router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
@@ -91,7 +93,7 @@ async def preview_mapping_change(bangumi_id: int, body: MappingPatch):
         raise HTTPException(502, f"无法读取旧订阅的文件清单：{exc}") from exc
 
 
-@router.post("/api/rss/bangumi/{bangumi_id}/mapping/confirm", status_code=202)
+@router.post("/api/rss/bangumi/{bangumi_id}/mapping/confirm", status_code=202, dependencies=[Depends(admin)])
 async def confirm_mapping_change(bangumi_id: int, body: MappingChangeConfirm):
     try:
         return mapping_changes.confirm(bangumi_id, body.task_id)
@@ -101,7 +103,7 @@ async def confirm_mapping_change(bangumi_id: int, body: MappingChangeConfirm):
         raise HTTPException(404, str(exc)) from exc
 
 
-@router.post("/api/rss/bangumi/{bangumi_id}/mapping/regen-nfo", status_code=202)
+@router.post("/api/rss/bangumi/{bangumi_id}/mapping/regen-nfo", status_code=202, dependencies=[Depends(admin)])
 async def regenerate_mapping_nfo(bangumi_id: int, body: MappingChangeConfirm):
     try:
         return mapping_changes.start_nfo(bangumi_id, body.task_id)
@@ -111,7 +113,7 @@ async def regenerate_mapping_nfo(bangumi_id: int, body: MappingChangeConfirm):
         raise HTTPException(422, str(exc)) from exc
 
 
-@router.post("/api/rss/bangumi/{bangumi_id}/mapping/tasks/{task_id}/retry", status_code=202)
+@router.post("/api/rss/bangumi/{bangumi_id}/mapping/tasks/{task_id}/retry", status_code=202, dependencies=[Depends(admin)])
 async def retry_mapping_task(bangumi_id: int, task_id: str):
     try:
         return mapping_changes.retry(bangumi_id, task_id)
@@ -134,7 +136,7 @@ async def latest_mapping_task(bangumi_id: int):
     return mapping_changes.latest_task(bangumi_id)
 
 
-@router.get("/api/rss/bangumi/{bangumi_id}/poster")
+@poster_router.get("/api/rss/bangumi/{bangumi_id}/poster")
 async def get_bangumi_poster(bangumi_id: int):
     if bangumi_id <= 0:
         raise HTTPException(404, "封面不存在")
@@ -265,7 +267,7 @@ async def rss_data_status():
     return await asyncio.to_thread(mapping_sync.status)
 
 
-@router.post("/api/rss/download-data")
+@router.post("/api/rss/download-data", dependencies=[Depends(admin)])
 async def rss_download_data():
     """Update community mappings directly in SQLite."""
     try:
@@ -300,10 +302,10 @@ async def list_subscriptions():
 
 @router.post("/api/rss/subscriptions", response_model=V1SubscriptionOut, status_code=201, deprecated=True)
 @router.post("/api/rss/v2/subscriptions", response_model=SubscriptionOut, status_code=201)
-async def create_subscription(body: SubscriptionIn):
+async def create_subscription(body: SubscriptionIn, account=Depends(current)):
     """Add or update a subscription.  The body is the complete desired state."""
-    is_new = not any(s["bangumi_id"] == body.bangumi_id for s in data.list_subscriptions())
-    sub = data.add_subscription(
+    sub = await initial_rss_poll.save_subscription(
+        allow_source_removal=account.role == "admin",
         name=body.name,
         rss_url=body.rss_url,
         bangumi_id=body.bangumi_id,
@@ -318,33 +320,21 @@ async def create_subscription(body: SubscriptionIn):
         exclude_patterns=body.exclude_patterns,
         backup_exclude_patterns=body.backup_exclude_patterns,
     )
-    # New subscriptions use the server-owned first poll; existing subscriptions
-    # can refresh via enrich-stream. Return immediately, retaining saved fields.
-    all_subs = data.list_subscriptions()
-    for s in all_subs:
-        if s["bangumi_id"] == body.bangumi_id and "bgm" in s:
-            cached = enrichment.copy_enrichment_fields(s)
-            sub.update(cached)
-            break
-
     sub["poster_url"] = rss_poster.poster_url(body.bangumi_id)
-
-    if is_new:
-        initial_rss_poll.start(body.bangumi_id)
 
     return sub
 
 
 @router.post("/api/rss/manual-subscribe", response_model=V1SubscriptionOut, status_code=201, deprecated=True)
 @router.post("/api/rss/v2/manual-subscribe", response_model=SubscriptionOut, status_code=201)
-async def manual_subscribe(body: ManualSubscribeIn):
+async def manual_subscribe(body: ManualSubscribeIn, account=Depends(current)):
     """Create a subscription with manually provided RSS URLs.
 
     Used when Mikan search returns no results and the user enters RSS
     URLs directly.  No subtitle group is associated (subgroup_id = 0).
     """
-    is_new = not any(s["bangumi_id"] == body.bangumi_id for s in data.list_subscriptions())
-    sub = data.add_subscription(
+    sub = await initial_rss_poll.save_subscription(
+        allow_source_removal=account.role == "admin",
         name=body.name,
         rss_url=body.rss_url,
         bangumi_id=body.bangumi_id,
@@ -355,8 +345,6 @@ async def manual_subscribe(body: ManualSubscribeIn):
     eps = data.get_all_episodes(sub["bangumi_id"])
     sub["downloaded_count"] = len(eps)
     sub["poster_url"] = rss_poster.poster_url(body.bangumi_id)
-    if is_new:
-        initial_rss_poll.start(body.bangumi_id)
     return SubscriptionOut(**sub)
 
 
@@ -765,8 +753,10 @@ async def activate_subscription(bangumi_id: int):
 
 
 @router.patch("/api/rss/subscriptions/{bangumi_id}")
-async def update_subscription_fields(bangumi_id: int, fields: dict[str, object]):
+async def update_subscription_fields(bangumi_id: int, fields: dict[str, object], account=Depends(current)):
     """Update specific fields of a subscription (e.g. exclude_patterns)."""
+    if fields.keys() - {"exclude_patterns", "backup_exclude_patterns", "active", "name", "download_path"}:
+        admin(account)
     from ..db.mapping_fields import MAPPING_FIELDS
     if any(field.startswith("_") or field in {*MAPPING_FIELDS, "tmdb", "tvdb", "resource_identity"}
            for field in fields):
@@ -782,33 +772,22 @@ async def update_subscription_fields(bangumi_id: int, fields: dict[str, object])
 
 @router.delete("/api/rss/subscriptions/{bangumi_id}/rss")
 async def delete_subscription_rss(bangumi_id: int, type: str = "primary"):
-    """Clear primary or backup RSS from a subscription.
+    """删除来源及其单集文件；最后一个来源同时清理手动集数。"""
+    from ..services.subscriptions.source_removal import remove_source
 
-    If no RSS remains after clearing, the entire subscription is deleted.
-    """
-    subs = data.list_subscriptions()
-    sub = next((s for s in subs if s["bangumi_id"] == bangumi_id), None)
-    if not sub:
-        raise HTTPException(404, "订阅不存在")
-
-    if type == "primary":
-        fields = {"primary": {"rss_url": "", "subgroup_id": 0, "subgroup_name": "",
-                              "filter_tags": [], "exclude_patterns": []}}
-    else:
-        fields = {"backup": {"rss_url": "", "subgroup_id": 0,
-                             "subgroup_name": "", "filter_tags": [],
-                             "exclude_patterns": []}}
-
-    data.update_subscription(bangumi_id, fields)
-
-    # Reload and check if any RSS remains
-    subs = data.list_subscriptions()
-    sub = next((s for s in subs if s["bangumi_id"] == bangumi_id), None)
-    if sub and not sub.get("primary", {}).get("rss_url") and not sub.get("backup", {}).get("rss_url"):
-        data.remove_subscription(bangumi_id)
-        return {"ok": True, "deleted": True}
-
-    return {"ok": True, "deleted": False}
+    try:
+        return await remove_source(bangumi_id, type)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except MappingConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("RSS 来源清理失败: bangumi_id=%s source=%s", bangumi_id, type)
+        raise HTTPException(502, f"文件清理未完成，订阅配置和历史已保留，请重试：{exc}") from exc
 
 
 @router.get("/api/rss/subscriptions/{bangumi_id}/history-stream", deprecated=True)

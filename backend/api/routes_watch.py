@@ -9,38 +9,21 @@ from time import time
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, PositiveInt, SecretStr
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
 
-from ..clients.watch import bgm, guid, jelly, views
+from .safe_route import SafeRoute
+from .routes_auth import admin, current
+from ..db.models import Account
+from ..services.watch_sync.bindings import detach
+from ..clients.watch import authenticate, bgm, guid, jelly, views
 from ..db.watch import Binding, Job, Override, Run, Server, db
 from ..services.watch_sync.auth import seal, token
 from ..services.watch_sync.worker import ACTIONS, enqueue, lock
 
 
-class SafeRoute(APIRoute):
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-
-        async def handle(request):
-            try:
-                response = await handler(request)
-                response.headers["Cache-Control"] = "no-store"
-                return response
-            except RequestValidationError as err:
-                raise HTTPException(
-                    422, "请检查参数 " + str(err.errors()[0]["loc"][-1])
-                ) from None
-            except IntegrityError:
-                raise HTTPException(409, "账号已绑定或数据已变更") from None
-
-        return handle
-
-
+webhook_router = APIRouter(prefix="/api/watch-sync", route_class=SafeRoute)
 router = APIRouter(prefix="/api/watch-sync", tags=["Watch Sync"], route_class=SafeRoute)
 
 
@@ -63,8 +46,8 @@ class Config(BaseModel):
     retention: int = Field(90, ge=0, le=36500)
 
 
-@router.get("/server")
-@router.get("/diagnostics")
+@router.get("/server", dependencies=[Depends(admin)])
+@router.get("/diagnostics", dependencies=[Depends(admin)])
 def settings():
     with db() as s:
         c = s.get(Server, 1)
@@ -81,7 +64,7 @@ def settings():
         }
 
 
-@router.post("/server/check")
+@router.post("/server/check", dependencies=[Depends(admin)])
 async def check():
     c = server()
     info = await jelly(c, "/System/Info")
@@ -90,7 +73,7 @@ async def check():
     return {"name": info["ServerName"]}
 
 
-@router.patch("/server")
+@router.patch("/server", dependencies=[Depends(admin)])
 async def save(config: Config):
     url = config.url.strip().rstrip("/")
     try:
@@ -142,7 +125,7 @@ async def save(config: Config):
     return {"name": info["ServerName"]}
 
 
-@router.post("/webhook/rotate")
+@router.post("/webhook/rotate", dependencies=[Depends(admin)])
 def rotate():
     secret = secrets.token_urlsafe(32)
     with db(True) as s:
@@ -150,7 +133,7 @@ def rotate():
     return {"secret": secret}
 
 
-@router.post("/webhook", status_code=202)
+@webhook_router.post("/webhook", status_code=202)
 async def hook(request: Request):
     c = server()
     secret = request.headers.get("X-MAM-Secret", "")
@@ -201,7 +184,8 @@ async def hook(request: Request):
         ]
         if (
             b
-            and b.status != "paused"
+            and b.status in ("active", "expired")
+            and (b.mam_user_id is None or s.get(Account, b.mam_user_id).enabled)
             and (kind == "PlaybackStop" or expected is not None)
         ):
             existing = s.scalar(
@@ -213,12 +197,12 @@ async def hook(request: Request):
                 existing.data = {"expected": expected}
             else:
                 s.add(
-                    Job(binding=b.id, item=item, kind=kind, data={"expected": expected})
+                    Job(mam_user_id=b.mam_user_id, binding=b.id, item=item, kind=kind, data={"expected": expected})
                 )
     return {"received": True}
 
 
-@router.get("/users")
+@router.get("/users", dependencies=[Depends(admin)])
 async def users():
     return [
         {"id": guid(u["Id"]), "name": u["Name"]}
@@ -226,9 +210,25 @@ async def users():
     ]
 
 
+def owned(s, identity, account):
+    b = need(s.get(Binding, identity))
+    if b.mam_user_id != account.id:
+        raise HTTPException(403, "仅绑定本人可操作")
+    return b
+
+
+def scope(account=Depends(current), manage: bool = False):
+    if manage:
+        admin(account)
+        return None
+    return account.id
+
+
 @router.get("/libraries")
-async def libraries(user: str):
-    return await views(server(), guid(user))
+async def libraries(account=Depends(current)):
+    with db() as s:
+        b = need(s.scalar(select(Binding).filter_by(mam_user_id=account.id)))
+    return await views(server(), b.jelly)
 
 
 class Identity(BaseModel):
@@ -241,8 +241,7 @@ async def verify(body: Identity):
     return {"id": info["id"], "name": info["nickname"]}
 
 
-class Policy(BaseModel):
-    libraries: list[str] = Field(min_length=1)
+class Defaults(BaseModel):
     add: bool = True
     finish: bool = False
     manual: bool = True
@@ -253,54 +252,85 @@ class Policy(BaseModel):
     strategy: Literal["add", "all", "report"] = "add"
 
 
-class Create(Identity):
-    user: str
-    bgm: PositiveInt
-    policy: Policy
+class Policy(Defaults):
+    libraries: list[str] = Field(min_length=1)
 
 
-async def validate_policy(user, policy):
-    choices = {v["id"] for v in await libraries(user)}
-    if not set(policy.libraries) <= choices:
-        raise HTTPException(400, "用户无法访问所选媒体库")
+@router.get("/defaults", dependencies=[Depends(admin)])
+def defaults():
+    return Defaults(**server().default_policy)
 
 
-@router.post("/bindings")
-async def create(body: Create):
-    user = guid(body.user)
-    name = next((u["name"] for u in await users() if u["id"] == user), None)
-    if name is None:
-        raise HTTPException(400, "未知 Jellyfin 用户")
-    await validate_policy(user, body.policy)
-    bg = await verify(body)
-    if bg["id"] != body.bgm:
-        raise HTTPException(409, "Bangumi 身份已变化")
+@router.patch("/defaults", dependencies=[Depends(admin)])
+def save_defaults(body: Defaults):
     with db(True) as s:
-        b = Binding(
-            jelly=user,
-            bgm=bg["id"],
-            name=f"{name} → {bg['name']}",
-            credential=seal(body.token.get_secret_value().strip()),
-            policy=body.policy.model_dump(),
-        )
+        need(s.get(Server, 1)).default_policy = body.model_dump()
+    return {}
+
+
+class Login(BaseModel):
+    username: str = Field(min_length=1)
+    password: SecretStr
+
+
+class Assignment(BaseModel):
+    account_id: str
+    jelly: str
+
+
+def create_pending(owner, user, name):
+    with db(True) as s:
+        if not need(s.get(Account, owner)).enabled:
+            raise HTTPException(409, "账号已禁用")
+        policy = Defaults(**need(s.get(Server, 1)).default_policy).model_dump()
+        b = Binding(mam_user_id=owner, jelly=user, name=name,
+                    policy={**policy, "libraries": []}, status="pending")
         s.add(b)
         s.flush()
         return {"id": b.id}
 
 
+@router.post("/bindings/login")
+async def login(body: Login, account=Depends(current)):
+    user, name = await authenticate(server(), body.username, body.password.get_secret_value())
+    return create_pending(account.id, user, name)
+
+
+@router.post("/bindings/assign", dependencies=[Depends(admin)])
+async def assign(body: Assignment):
+    user = guid(body.jelly)
+    name = next((u["name"] for u in await users() if u["id"] == user), None)
+    if name is None:
+        raise HTTPException(400, "未知 Jellyfin 用户")
+    return create_pending(body.account_id, user, name)
+
+
+@router.post("/bindings/{identity}/claim", dependencies=[Depends(admin)])
+async def claim(identity: str, account_id: str):
+    async with lock:
+        with db(True) as s:
+            b = need(s.get(Binding, identity))
+            if b.mam_user_id is not None or not need(s.get(Account, account_id)).enabled:
+                raise HTTPException(409, "已分配或账号已禁用")
+            b.mam_user_id = account_id
+            s.execute(update(Job).filter_by(binding=identity).values(mam_user_id=account_id))
+    return {}
+
+
 @router.get("/bindings")
-def bindings():
+def bindings(owner=Depends(scope)):
+    query = select(Binding)
+    if owner:
+        query = query.filter_by(mam_user_id=owner)
     with db() as s:
         return [
             {
-                "id": b.id,
-                "name": b.name,
-                "jelly": b.jelly,
-                "bgm": b.bgm,
-                "status": b.status,
-                "policy": b.policy,
+                "id": b.id, "mam_user_id": b.mam_user_id,
+                "username": username,
+                "name": b.name, "jelly": b.jelly, "bgm": b.bgm,
+                "status": b.status, "policy": b.policy,
             }
-            for b in s.scalars(select(Binding))
+            for b, username in s.execute(query.add_columns(Account.username).outerjoin(Account, Account.id == Binding.mam_user_id))
         ]
 
 
@@ -310,15 +340,17 @@ class Edit(BaseModel):
 
 
 @router.patch("/bindings/{identity}")
-async def edit(identity: str, body: Edit):
+async def edit(identity: str, body: Edit, account=Depends(current)):
     with db() as s:
-        user = need(s.get(Binding, identity)).jelly
+        user = owned(s, identity, account).jelly
     if body.policy:
-        await validate_policy(user, body.policy)
+        choices = {v["id"] for v in await views(server(), user)}
+        if not set(body.policy.libraries) <= choices:
+            raise HTTPException(400, "用户无法访问所选媒体库")
     async with lock:
         with db(True) as s:
-            b = need(s.get(Binding, identity))
-            if body.paused is not None and b.status != "expired":
+            b = owned(s, identity, account)
+            if body.paused is not None and b.status in ("active", "paused"):
                 b.status = "paused" if body.paused else "active"
             if body.policy:
                 if (
@@ -329,18 +361,26 @@ async def edit(identity: str, body: Edit):
                     s.execute(delete(Run).filter_by(binding=b.id, mode="baseline"))
                 b.policy = body.policy.model_dump()
                 b.next_check = 0
-            if body.policy:
                 b.revision += 1
     return {}
 
 
 @router.post("/bindings/{identity}/reauthorize")
-async def reauthorize(identity: str, body: Identity):
+async def reauthorize(identity: str, body: Identity, account=Depends(current)):
+    with db() as s:
+        owned(s, identity, account)
     bg = await verify(body)
     async with lock:
         with db(True) as s:
-            b = need(s.get(Binding, identity))
-            if b.bgm != bg["id"]:
+            b = owned(s, identity, account)
+            if not b.policy["libraries"]:
+                raise HTTPException(409, "请先选择同步媒体库")
+            if b.status == "pending":
+                b.bgm = bg["id"]
+                b.name += " → " + bg["name"]
+                b.provider = "personal"
+                b.status = "active"
+            elif b.bgm != bg["id"]:
                 raise HTTPException(409, "必须使用原 Bangumi 账号")
             b.credential = seal(body.token.get_secret_value().strip())
             if b.status == "expired":
@@ -353,57 +393,50 @@ async def reauthorize(identity: str, body: Identity):
     return {}
 
 
-@router.delete("/bindings/{identity}")
-async def remove(identity: str, keep: bool):
+@router.post("/bindings/{identity}/detach")
+async def remove(identity: str, keep_jelly: bool = False, account=Depends(current)):
     async with lock:
         with db(True) as s:
             b = need(s.get(Binding, identity))
-            if keep:
-                s.execute(update(Job).filter_by(binding=b.id).values(data={}, item=""))
-                s.execute(
-                    update(Job)
-                    .where(
-                        Job.binding == b.id,
-                        Job.status.in_(
-                            [
-                                "queued",
-                                "retry",
-                                "running",
-                                "pending",
-                                "blocked",
-                                "failed",
-                            ]
-                        ),
-                    )
-                    .values(status="cancelled")
-                )
-            else:
-                s.execute(delete(Job).filter_by(binding=b.id))
-            c = s.get(Server, 1)
-            c.events = [e for e in c.events if e["user"] != b.jelly]
-            s.delete(b)
+            if b.mam_user_id != account.id:
+                admin(account)
+            if keep_jelly and (not b.bgm or not b.mam_user_id):
+                raise HTTPException(409, "无法单独解绑")
+            detach(s, b, keep_jelly)
     return {}
 
 
 @router.get("/overview")
-def overview():
+def overview(owner=Depends(scope)):
+    jobs = select(Job.status, func.count()).group_by(Job.status)
+    expired = select(func.count()).select_from(Binding).filter_by(status="expired")
+    if owner:
+        jobs = jobs.where(Job.mam_user_id == owner)
+        expired = expired.where(Binding.mam_user_id == owner)
     with db() as s:
         return {
-            "counts": dict(
-                s.execute(select(Job.status, func.count()).group_by(Job.status)).all()
-            ),
-            "expired": s.scalar(
-                select(func.count()).select_from(Binding).filter_by(status="expired")
-            ),
+            "server_configured": s.get(Server, 1) is not None,
+            "counts": dict(s.execute(jobs).all()),
+            "expired": s.scalar(expired),
         }
+
+
+@router.get("/mappings")
+def mappings():
+    with db() as s:
+        return [{"path": row.path, "targets": row.targets}
+                for row in s.scalars(select(Override).order_by(Override.path))]
 
 
 @router.get("/history")
 @router.get("/pending")
 def history(
-    request: Request, binding: str = "", status: str = "", page: int = Query(0, ge=0)
+    request: Request, binding: str = "", status: str = "", page: int = Query(0, ge=0),
+    owner=Depends(scope),
 ):
     query = select(Job)
+    if owner:
+        query = query.filter_by(mam_user_id=owner)
     if binding:
         query = query.filter_by(binding=binding)
     if request.url.path.endswith("/pending"):
@@ -430,10 +463,21 @@ def history(
         ]
 
 
+@router.delete("/history/{identity}", dependencies=[Depends(admin)])
+def delete_history(identity: str):
+    with db(True) as s:
+        job = need(s.get(Job, identity))
+        if job.status not in ("succeeded", "skipped", "cancelled", "failed"):
+            raise HTTPException(409, "只能删除已结束的任务")
+        s.delete(job)
+    return {}
+
+
 @router.post("/jobs/{identity}/retry")
-def retry(identity: str):
+def retry(identity: str, account=Depends(current)):
     with db(True) as s:
         j = need(s.get(Job, identity))
+        owned(s, j.binding, account)
         if j.status not in ("failed", "retry"):
             raise HTTPException(409, "当前状态不能重试")
         j.attempts, j.status, j.due = 0, "queued", time()
@@ -444,7 +488,7 @@ class Correction(BaseModel):
     targets: list[tuple[PositiveInt, int]] = Field(min_length=1, max_length=100)
 
 
-@router.post("/pending/{identity}/resolve")
+@router.post("/pending/{identity}/resolve", dependencies=[Depends(admin)])
 async def resolve(identity: str, body: Correction):
     async with lock:
         with db(True) as s:
@@ -473,30 +517,31 @@ async def resolve(identity: str, body: Correction):
 
 
 @router.post("/bindings/{identity}/previews", status_code=202)
-def preview(identity: str, mode: Literal["history", "diff"] = "history"):
+def preview(identity: str, mode: Literal["history", "diff"] = "history", account=Depends(current)):
     with db(True) as s:
-        if need(s.get(Binding, identity)).status != "active":
+        if owned(s, identity, account).status != "active":
             raise HTTPException(409, "请先恢复绑定")
-        j = Job(binding=identity, kind=mode, item="")
+        j = Job(mam_user_id=account.id, binding=identity, kind=mode, item="")
         s.add(j)
         s.flush()
         return {"id": j.id}
 
 
 @router.get("/previews/{identity}")
-def rows(identity: str):
+def rows(identity: str, account=Depends(current)):
     with db() as s:
         run = need(s.get(Run, identity))
+        owned(s, run.binding, account)
         if run.mode == "baseline":
             raise HTTPException(404)
         return {"rows": run.rows, "binding": run.binding, "mode": run.mode}
 
 
 @router.post("/previews/{identity}/apply", status_code=202)
-def apply(identity: str, indices: list[int]):
+def apply(identity: str, indices: list[int], account=Depends(current)):
     with db(True) as s:
         run = need(s.get(Run, identity))
-        b = need(s.get(Binding, run.binding))
+        b = owned(s, run.binding, account)
         if (
             run.mode not in ("history", "diff")
             or time() - run.created > 86400

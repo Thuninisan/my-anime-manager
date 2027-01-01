@@ -32,11 +32,13 @@ export type Policy = {
 };
 export type Binding = Choice & {
   jelly: string;
-  bgm: number;
+  bgm: number | null;
+  username: string | null;
+  mam_user_id: string | null;
   policy: Policy;
   status: string;
 };
-export type Overview = { counts: Record<string, number>; expired: number };
+export type Overview = { server_configured: boolean; counts: Record<string, number>; expired: number };
 export type Job = {
   id: string;
   binding: string;

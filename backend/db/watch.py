@@ -32,6 +32,7 @@ class Server(Base):
     digest: Mapped[str] = mapped_column(default="")
     paths: Mapped[dict] = mapped_column(JSON)
     allow: Mapped[list] = mapped_column(JSON)
+    default_policy: Mapped[dict] = mapped_column(JSON, default=dict)
     retention: Mapped[int]
     events: Mapped[list] = mapped_column(JSON, default=list)
 
@@ -40,11 +41,11 @@ class Binding(Base):
     __tablename__ = "watch_bindings"
     id: Mapped[str] = mapped_column(primary_key=True, default=uid)
     jelly: Mapped[str] = mapped_column(unique=True)
-    bgm: Mapped[int] = mapped_column(unique=True)
-    mam_user_id: Mapped[str | None] = mapped_column(unique=True)
+    bgm: Mapped[int | None] = mapped_column(unique=True)
+    mam_user_id: Mapped[str | None] = mapped_column(ForeignKey("mam_accounts.id", ondelete="RESTRICT"), unique=True)
     name: Mapped[str]
-    credential: Mapped[str]
-    provider: Mapped[str] = mapped_column(default="personal")
+    credential: Mapped[str | None]
+    provider: Mapped[str | None]
     policy: Mapped[dict] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(default="active")
     revision: Mapped[int] = mapped_column(default=1)
@@ -57,6 +58,7 @@ class Job(Base):
     __tablename__ = "watch_jobs"
     __table_args__ = (Index("watch_ready", "status", "due"),)
     id: Mapped[str] = mapped_column(primary_key=True, default=uid)
+    mam_user_id: Mapped[str | None] = mapped_column(ForeignKey("mam_accounts.id", ondelete="SET NULL"), index=True)
     binding: Mapped[str]
     item: Mapped[str]
     kind: Mapped[str]
@@ -95,3 +97,26 @@ class Run(Base):
     revision: Mapped[int]
     rows: Mapped[list] = mapped_column(JSON)
     mode: Mapped[str]
+
+
+def migrate_watch(connection):
+    """在启动事务中重建旧绑定表，先保留会被外键级联清除的两张子表。"""
+    sql = connection.exec_driver_sql
+    columns = {r[1]: r for r in sql("PRAGMA table_info(watch_bindings)")}
+    if columns["bgm"][3]:
+        for table in ("watch_bindings", "watch_state", "watch_runs"):
+            sql(f"CREATE TEMP TABLE old_{table} AS SELECT * FROM {table}")
+        sql("DROP TABLE watch_bindings")
+        Binding.__table__.create(connection)
+        names = ", ".join(c.name for c in Binding.__table__.columns if c.name in columns)
+        sql(f"INSERT INTO watch_bindings ({names}) SELECT {names} FROM old_watch_bindings")
+        for table in ("watch_state", "watch_runs"):
+            sql(f"INSERT INTO {table} SELECT * FROM old_{table}")
+        for table in ("watch_bindings", "watch_state", "watch_runs"):
+            sql(f"DROP TABLE old_{table}")
+    if "mam_user_id" not in {r[1] for r in sql("PRAGMA table_info(watch_jobs)")}:
+        sql("ALTER TABLE watch_jobs ADD COLUMN mam_user_id VARCHAR REFERENCES mam_accounts(id) ON DELETE SET NULL")
+        sql("CREATE INDEX ix_watch_jobs_mam_user_id ON watch_jobs(mam_user_id)")
+        sql("UPDATE watch_jobs SET mam_user_id = (SELECT mam_user_id FROM watch_bindings WHERE id = watch_jobs.binding)")
+    if "default_policy" not in {r[1] for r in sql("PRAGMA table_info(watch_server)")}:
+        sql("ALTER TABLE watch_server ADD COLUMN default_policy JSON NOT NULL DEFAULT '{}'")

@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import type { CatalogSeason } from '@/types/episode';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { DownloadHistoryResponse, EpisodeHistoryEntry, SubscriptionOut } from '@/types/preview';
@@ -16,9 +17,11 @@ interface Props {
   subscription: SubscriptionOut | null;
   onClose: () => void;
   onRefresh: () => void;
+  onSubscriptionChange: () => void;
 }
 
-export default function DownloadHistoryDialog({ open, data, loading, subscription, onClose, onRefresh }: Props) {
+export default function DownloadHistoryDialog({ open, data, loading, subscription, onClose, onRefresh, onSubscriptionChange }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   const navigate = useNavigate();
   // ── Local subscription state ──
   const [sub, setSub] = useState<SubscriptionOut | null>(subscription);
@@ -61,18 +64,28 @@ export default function DownloadHistoryDialog({ open, data, loading, subscriptio
   // ── RSS card delete ──
   const [deleteType, setDeleteType] = useState<'primary' | 'backup' | null>(null);
 
+  const [deletingRss, setDeletingRss] = useState(false);
+
   const handleDeleteRss = async () => {
-    if (!idRef.current || !deleteType) return;
+    if (!idRef.current || !deleteType || deletingRss) return;
+    setDeletingRss(true);
+    const toastId = showLoadingToast('正在删除 RSS 来源及相关单集文件...');
     try {
-      const { deleted } = await deleteSubscriptionRss(idRef.current, deleteType);
+      const { deleted, warnings } = await deleteSubscriptionRss(idRef.current, deleteType);
+      updateToast(toastId, warnings.length ? `清理完成：${warnings.join('；')}` : 'RSS 来源及相关单集文件已删除', 'success');
+      onSubscriptionChange();
       if (deleted) { setDeleteType(null); onClose(); return; }
-      if (deleteType === 'primary') {
-        setSub(prev => prev ? { ...prev, rss_url: '', subgroup_id: 0, subgroup_name: '', filter_tags: [], exclude_patterns: [] } : prev);
-      } else {
-        setSub(prev => prev ? { ...prev, backup_rss_url: '', backup_subgroup_id: 0, backup_subgroup_name: '', backup_filter_tags: [], backup_exclude_patterns: [] } : prev);
-      }
-    } catch { /* */ }
-    setDeleteType(null);
+      setSub(prev => prev ? { ...prev, [deleteType]: {
+        rss_url: '', subgroup_id: 0, subgroup_name: '', filter_tags: [], exclude_patterns: [],
+      }} : prev);
+      onRefresh();
+      setDeleteType(null);
+    } catch (error) {
+      updateToast(toastId, error instanceof Error ? error.message : String(error), 'error');
+      onRefresh();
+    } finally {
+      setDeletingRss(false);
+    }
   };
 
   // ── Episode actions ──
@@ -259,7 +272,7 @@ export default function DownloadHistoryDialog({ open, data, loading, subscriptio
               <span className="text-xs text-muted-foreground">
                 Total: {formatBytes(data.episodes.reduce((sum, e) => sum + (e.qbit?.size || 0), 0)) || '...'}
               </span>
-              {sub && data.episodes.length > 0 && (
+              {isAdmin && sub && data.episodes.length > 0 && (
                 <button className="border border-primary text-primary px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer" onClick={() => { onClose(); navigate('/torrent', { state: { replaceBangumiId: sub.bangumi_id, replaceName: sub.name } }); }}>
                   上传 BD 种子替换整季
                 </button>
@@ -275,18 +288,17 @@ export default function DownloadHistoryDialog({ open, data, loading, subscriptio
 
       {/* ── Delete RSS confirmation ── */}
       {deleteType && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/50 rounded-xl" onClick={() => setDeleteType(null)}>
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/50 rounded-xl" onClick={() => { if (!deletingRss) setDeleteType(null); }}>
           <div className="bg-card rounded-xl p-6 shadow-2xl max-w-sm mx-4" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-foreground">Delete {deleteType === 'primary' ? 'Primary' : 'Backup'} RSS?</h3>
             <p className="text-sm text-muted-foreground mt-2">
-              {deleteType === 'primary'
-                ? 'This will clear the primary RSS subscription (subgroup, tags, and exclude patterns).'
-                : 'This will clear the backup RSS subscription.'}
-              {' '}If this is the only RSS source, the entire subscription will be removed.
+              This will delete this RSS source and its episodes, including video files, subtitles, episode NFOs and thumbnails.
+              {' '}If this is the last RSS source, all remaining episodes (including manually added or replaced episodes) and the subscription will be removed.
+              {' '}Show and season metadata and artwork will be kept.
             </p>
             <div className="flex gap-3 mt-5 justify-end">
-              <button className="px-4 py-2 border border-border text-muted-foreground rounded-lg text-sm font-medium hover:bg-muted transition-colors cursor-pointer" onClick={() => setDeleteType(null)}>Cancel</button>
-              <button className="px-4 py-2 bg-destructive text-destructive-foreground rounded-lg text-sm font-semibold hover:bg-destructive/90 transition-colors cursor-pointer" onClick={handleDeleteRss}>Delete</button>
+              <button disabled={deletingRss} className="px-4 py-2 border border-border text-muted-foreground rounded-lg text-sm font-medium hover:bg-muted transition-colors cursor-pointer" onClick={() => { if (!deletingRss) setDeleteType(null); }}>Cancel</button>
+              <button disabled={deletingRss} className="px-4 py-2 bg-destructive text-destructive-foreground rounded-lg text-sm font-semibold hover:bg-destructive/90 transition-colors cursor-pointer disabled:opacity-50" onClick={handleDeleteRss}>{deletingRss ? 'Deleting...' : 'Delete'}</button>
             </div>
           </div>
         </div>

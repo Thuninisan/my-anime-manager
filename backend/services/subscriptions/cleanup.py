@@ -11,7 +11,7 @@ from ...db.connection import new_session
 from ...db.models import DownloadEpisode, TorrentCard, WorkflowRecovery
 from ...db.download_episode_mapping import as_dict
 
-MEDIA = {".mkv", ".mp4", ".avi", ".m2ts", ".ts", ".mov", ".wmv"}
+MEDIA = {".mkv", ".mp4", ".mka", ".avi", ".m2ts", ".ts", ".mov", ".wmv", ".flv", ".webm"}
 SIDECARS = {".nfo", ".ass", ".ssa", ".srt", ".sub", ".idx", ".vtt", ".sup"}
 IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
@@ -25,7 +25,7 @@ def safe_path(value):
     return path
 
 
-def ownership(bangumi_id):
+def ownership(bangumi_id, retained_episodes=None):
     with new_session() as session:
         rows = list(session.scalars(select(DownloadEpisode).where(DownloadEpisode.bangumi_id != bangumi_id)))
         paths = {str(Path(row.download_path)) for row in rows if row.download_path}
@@ -55,6 +55,12 @@ def ownership(bangumi_id):
             if (job.checkpoint.get("processing") or {}).get("replace_bangumi_id") == bangumi_id:
                 raise ValueError("当前订阅正在进行 BD 替换，请等待完成后再修改映射")
             collect(job.checkpoint)
+    for row in (retained_episodes or {}).values():
+        if row.get("download_path"):
+            media = Path(row["download_path"])
+            paths.update(str(path) for path in sidecars(media))
+        if row.get("info_hash"):
+            hashes.add(row["info_hash"].lower())
     return paths, hashes
 
 
@@ -112,8 +118,8 @@ def identity(path):
     return [stat.st_dev, stat.st_ino]
 
 
-async def plan(bangumi_id, snapshot):
-    protected, protected_hashes = ownership(bangumi_id)
+async def plan(bangumi_id, snapshot, *, retained_episodes=None, include_series_metadata=True):
+    protected, protected_hashes = ownership(bangumi_id, retained_episodes)
     files, warnings, torrents = set(), [], []
     hashes = sorted({row["info_hash"].lower() for row in snapshot["episodes"].values() if row.get("info_hash")})
     if any(value in protected_hashes for value in hashes):
@@ -122,6 +128,8 @@ async def plan(bangumi_id, snapshot):
         if row.get("download_path"):
             media = safe_path(row["download_path"])
             files.update(sidecars(media))
+            if not include_series_metadata:
+                continue
             season, show = media.parent, media.parent.parent
             for folder, names in ((season, {"season.nfo"}), (show, {"tvshow.nfo"})):
                 if any(Path(value).is_relative_to(folder) for value in protected):
@@ -153,8 +161,15 @@ async def plan(bangumi_id, snapshot):
                 if shared(path, protected):
                     raise ValueError(f"种子包含共享文件，无法删除：{path}")
                 torrent_paths.append(str(path))
-                files.add(path)
-            torrents.append({"hash": info_hash, "files": torrent_paths})
+                if include_series_metadata or (
+                        path.suffix.lower() in MEDIA | SIDECARS
+                        and path.name not in {"tvshow.nfo", "season.nfo"}):
+                    files.add(path)
+                if path.suffix.lower() in MEDIA:
+                    files.update(sidecars(path))
+            # 种子夹带作品/季元数据时，改为仅移除任务并按单集清单删除文件。
+            torrents.append({"hash": info_hash, "files": torrent_paths,
+                             "delete_files": include_series_metadata or all(Path(value) in files for value in torrent_paths)})
     output = []
     for path in sorted(files):
         if shared(path, protected):
@@ -168,7 +183,8 @@ async def plan(bangumi_id, snapshot):
 
 async def execute(task, persist):
     plan = task["plan"]
-    protected, protected_hashes = ownership(task["bangumi_id"])
+    retained = task.get("retained_episodes")
+    protected, protected_hashes = ownership(task["bangumi_id"], retained)
     for torrent in plan["torrents"]:
         if torrent["hash"] in protected_hashes:
             raise ValueError("种子在预览后被其他记录使用，停止删除")
@@ -187,7 +203,7 @@ async def execute(task, persist):
             info_hash = torrent["hash"]
             if info_hash in task.get("deleted_hashes", []):
                 continue
-            current_paths, current_hashes = ownership(task["bangumi_id"])
+            current_paths, current_hashes = ownership(task["bangumi_id"], retained)
             if info_hash in current_hashes or any(shared(path, current_paths) for path in torrent["files"]):
                 raise ValueError("旧种子或文件已被其他记录使用，停止清理")
             current = await qb.get_torrents_by_hashes(client, [info_hash], raise_on_error=True)
@@ -197,7 +213,7 @@ async def execute(task, persist):
                 actual = sorted(str(safe_path(str(root / item["name"]))) for item in listed)
                 if actual != sorted(torrent["files"]):
                     raise ValueError("种子文件清单在预览后发生变化，停止删除")
-                await qb.delete_torrent(client, info_hash, delete_files=True)
+                await qb.delete_torrent(client, info_hash, delete_files=torrent.get("delete_files", True))
                 for _ in range(20):
                     if not await qb.get_torrents_by_hashes(client, [info_hash], raise_on_error=True):
                         break
@@ -205,12 +221,12 @@ async def execute(task, persist):
                 else:
                     raise ValueError(f"qBittorrent 任务未删除：{info_hash}")
             task.setdefault("deleted_hashes", []).append(info_hash)
-            task["results"].append({"path": info_hash, "status": "success", "message": "种子任务及源文件已删除"})
+            task["results"].append({"path": info_hash, "status": "success", "message": "种子任务已删除"})
             persist(task)
     for item in plan["files"]:
         path = safe_path(item["path"])
         try:
-            current_paths, _ = ownership(task["bangumi_id"])
+            current_paths, _ = ownership(task["bangumi_id"], retained)
             if shared(path, current_paths):
                 raise ValueError("文件已被其他记录使用，停止清理")
             current = identity(path)

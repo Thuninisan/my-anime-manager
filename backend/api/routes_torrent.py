@@ -6,8 +6,9 @@ import re
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
+from .routes_auth import admin, current
 from .. import data
 from ..clients.errors import MissingAPIKeyError
 from ..services.torrent import submission, queries
@@ -228,7 +229,7 @@ async def torrent_bangumi_episodes(bangumi_id: int):
 
 
 @router.post("/api/torrent/download")
-async def torrent_download(body: dict):
+async def torrent_download(body: dict, account=Depends(current)):
     """Add a torrent to qBittorrent with selective file download.
 
     Only the files listed in *files* (and their matching subtitles) are
@@ -240,6 +241,8 @@ async def torrent_download(body: dict):
     files and images generated **before** the torrent is resumed,
     matching the batch/scan flow behaviour.
     """
+    if body.get("replace_bangumi_id") is not None:
+        admin(account)
     return await submission.submit_download(body)
 
 
@@ -262,7 +265,7 @@ async def augment_preview(preview_id: str, body: dict):
     return await augment_preview_session(preview_id, body["preview_revision"], body.get("show_key", ""), provider, provider_id)
 
 
-@router.post("/api/torrent/previews/{preview_id}/remove-candidate")
+@router.post("/api/torrent/previews/{preview_id}/remove-candidate", dependencies=[Depends(admin)])
 async def remove_candidate(preview_id: str, body: dict):
     from ..services.torrent.preview_session import remove_preview_candidate
     if type(body.get("preview_revision")) is not int or type(body.get("provider_id")) is not int:

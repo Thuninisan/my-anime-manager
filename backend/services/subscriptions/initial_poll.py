@@ -30,6 +30,36 @@ def start(bangumi_id: int) -> None:
     task.add_done_callback(lambda done: _tasks.pop(bangumi_id, None) if _tasks.get(bangumi_id) is done else None)
 
 
+async def cancel(bangumi_id: int) -> None:
+    """来源变更前停止旧配置的补全和首次轮询。"""
+    task = _tasks.get(bangumi_id)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def save_subscription(*, allow_source_removal: bool, **fields) -> dict:
+    """保存新增来源，重新启用订阅并以新配置执行一次轮询。"""
+    from .episode_download import subscription_lock
+
+    bangumi_id = fields["bangumi_id"]
+    async with worker.maintenance(), subscription_lock(bangumi_id):
+        if not allow_source_removal:
+            from fastapi import HTTPException
+            existing = next((s for s in data.list_subscriptions() if s["bangumi_id"] == bangumi_id), None)
+            if existing:
+                for source, field in (("primary", "rss_url"), ("backup", "backup_rss_url")):
+                    url = (existing.get(source) or {}).get("rss_url")
+                    if url and fields.get(field) != url:
+                        raise HTTPException(403, "仅管理员可移除或替换已有 RSS 来源")
+        await cancel(bangumi_id)
+        data.add_subscription(**fields)
+        data.update_subscription(bangumi_id, {"active": 1})
+        sub = next(item for item in data.list_subscriptions() if item["bangumi_id"] == bangumi_id)
+        start(bangumi_id)
+        return sub
+
+
 async def stop() -> None:
     tasks = list(_tasks.values())
     for task in tasks:

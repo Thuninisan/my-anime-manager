@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import type { CatalogSeason } from '@/types/episode';
 import type { DownloadHistoryResponse, EpisodeHistoryEntry, SubscriptionOut } from '@/types/preview';
 
@@ -67,6 +68,7 @@ export default function EpisodeTable({
   data, loading, sub, fileInputRef, fileIntentRef,
   expandedSort, tmdbForm, setTmdbForm, tmdbSeasonMap, onOpenTmdb, onSaveTmdb, onRefreshNfo, nfoBusy, onDeleteEpisode, onClose: _onClose,
 }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   if (loading) {
     return (
       <div className="flex flex-col items-center gap-3 py-16 flex-1">
@@ -164,16 +166,16 @@ export default function EpisodeTable({
                   </td>
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-1.5">
-                      <button
+                      {isAdmin && <button
                         className="text-[10px] px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
                         onClick={() => { fileIntentRef.current = { type: 'edit', sort: e.sort }; fileInputRef.current?.click(); }}
                         title="Replace with new .torrent"
-                      >Edit</button>
-                      <button
+                      >Edit</button>}
+                      {isAdmin && <button
                         className="text-[10px] px-2 py-0.5 rounded border border-destructive/30 text-destructive hover:bg-destructive hover:text-destructive-foreground transition-colors cursor-pointer"
                         onClick={() => onDeleteEpisode(e.sort)}
                         title="Remove from history"
-                      >Del</button>
+                      >Del</button>}
                     </div>
                   </td>
                   <td className="px-5 py-3">

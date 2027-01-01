@@ -17,6 +17,7 @@ RSS 下载按订阅业务和单集提交拆分。模块之间不通过旧 `downl
 | `../downloads/episode_submission.py` | 按明确的保存目录和相对路径暂停添加、重命名、恢复及失败清理 | episode_download |
 | `paths.py` | 优先读取实际媒体路径，缺失时使用已有路径模板 | 单集 API、NFO、BD 替换 |
 | `episode_nfo.py` | 使用历史映射重生成单集 NFO 和图片，不调用 qBittorrent | 历史 API |
+| `source_removal.py` | 按主备来源清理单集、字幕和附属文件，最后一个来源同时清理手动集数，保留作品与季元数据 | RSS 来源删除 API |
 
 ## 调用与并发边界
 
@@ -27,6 +28,10 @@ RSS 下载按订阅业务和单集提交拆分。模块之间不通过旧 `downl
 polling 返回本次成功提交数量，不修改调度状态。worker 只在全量轮询中累加该数量；
 首次单订阅轮询返回独立结果，不修改全量统计。`running` 表示全量轮询执行中，
 `scheduler_running` 表示周期调度已开启，二者保持不同含义。
+
+搜索添加和手动添加 RSS 均通过 `initial_poll.save_subscription()` 保存、重新启用并触发一次单订阅轮询。
+来源删除共用 worker 维护锁和单集提交的订阅锁，停止旧首次轮询，等待后台 NFO 完成后清理。
+清理期间拒绝其他任务修改该订阅的配置、历史和映射；失败保留配置及历史供重试。
 
 ## 保留的业务边界
 

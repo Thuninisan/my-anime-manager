@@ -10,6 +10,7 @@ from ..services.system import directory_tasks, updates
 from .models import ScanStatus
 
 router = APIRouter()
+frontend_router = APIRouter()
 
 
 @router.post("/scan")
@@ -51,12 +52,14 @@ def app_version():
     return {"version": updates.current_version()}
 
 
-@router.get("/{full_path:path}", include_in_schema=False)
+@frontend_router.get("/{full_path:path}", include_in_schema=False)
 async def serve_frontend(full_path: str):
     """Serve React SPA for non-API routes."""
     if not _frontend_dist.exists():
         return {"message": "My Anime Manager API", "version": __version__}
-    file_path = _frontend_dist / full_path
+    file_path = (_frontend_dist / full_path).resolve()
+    if not file_path.is_relative_to(_frontend_dist.resolve()):
+        raise HTTPException(404)
     if file_path.exists() and file_path.is_file():
         return FileResponse(str(file_path))
     index = _frontend_dist / "index.html"

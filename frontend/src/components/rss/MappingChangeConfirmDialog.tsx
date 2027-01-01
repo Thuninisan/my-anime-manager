@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import type { MappingChangePreview, MappingChangeTask } from '@/types/mapping';
 import { Button } from '@/components/ui/button';
 
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export default function MappingChangeConfirmDialog({ preview, task, busy, onConfirm, onCancel, onRetry, onEdit }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   if (task) {
     const active = task.status === 'queued' || task.status === 'running';
     return <div className="space-y-3 text-sm" aria-live="polite">
@@ -29,12 +31,16 @@ export default function MappingChangeConfirmDialog({ preview, task, busy, onConf
           </li>)}
         </ul>
       </details>}
-      {(task.status === 'failed' || task.status === 'partial_failed') && <Button disabled={busy} onClick={onRetry}>重试任务</Button>}
+      {(task.status === 'failed' || task.status === 'partial_failed') && isAdmin && <Button disabled={busy} onClick={onRetry}>重试任务</Button>}
       {(task.status === 'failed' || task.status === 'partial_failed') && !task.deletion_started && <Button variant="outline" disabled={busy} onClick={onEdit}>返回编辑映射</Button>}
       {!active && <Button variant="outline" onClick={onCancel}>关闭</Button>}
     </div>;
   }
   if (!preview) return null;
+  if (!isAdmin) return <div className="space-y-3 text-sm">
+    <p>{preview.kind === 'cleanup' ? '变更需要删除旧订阅和文件，请联系管理员。此次更改未保存。' : '映射已保存。重建可能清理旧缩略图，请联系管理员执行。'}</p>
+    <Button variant="outline" onClick={onCancel}>{preview.kind === 'cleanup' ? '返回编辑' : '关闭'}</Button>
+  </div>;
   if (preview.kind === 'cleanup') return <div className="space-y-3 text-sm">
     <h3 className="font-semibold">即将更改 Mikan 映射</h3>
     <p>Mikan ID：{preview.old_mikan_id ?? '未关联'} → {preview.new_mikan_id ?? '清除关联'}</p>

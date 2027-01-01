@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import { useEffect, useRef, useState } from 'react';
 import { augmentPreview, removePreviewCandidate } from '@/api/torrentApi';
 import { searchCandidates, type SearchProvider, type SearchResultItem } from '@/api/searchApi';
@@ -22,6 +23,7 @@ interface OnlineSearch {
 }
 
 export default function InfoCards({ searchResult, onPreviewChange }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   const keys = Object.keys(searchResult.search_results);
   const [show, setShow] = useState('');
   const target = keys.includes(show) ? show : keys[0];
@@ -100,7 +102,7 @@ export default function InfoCards({ searchResult, onPreviewChange }: Props) {
             <p className="mt-1 text-muted-foreground">{loaded ? '目录可用' : '待加载'}{index === 0 ? ' · 默认推荐' : ''} · {candidate.source}</p>
             <div className="mt-2 flex gap-3">
               <button disabled={busy} className="text-primary disabled:opacity-50" onClick={() => mutate(provider, candidate.provider_id)}>{entry.media_type === 'movie' && provider === 'tmdb' ? '用于电影匹配' : '加载目录'}</button>
-              <button disabled={busy} className="text-destructive disabled:opacity-50" onClick={() => mutate(provider, candidate.provider_id, true)}>移除</button>
+              {isAdmin && <button disabled={busy} className="text-destructive disabled:opacity-50" onClick={() => mutate(provider, candidate.provider_id, true)}>移除</button>}
             </div>
           </div>;
         })}

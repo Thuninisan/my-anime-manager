@@ -262,6 +262,7 @@ export default function RssPage() {
         subscription={historySub}
         onClose={closeHistory}
         onRefresh={refreshHistory}
+        onSubscriptionChange={() => { void refreshSubs(); }}
       />
 
       <UnsubscribeDialog

@@ -6,8 +6,9 @@ from datetime import datetime
 from pathlib import Path
 
 import bencodepy
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
+from .routes_auth import admin, current
 from .. import config, data
 from ..clients.qbittorrent import (
     delete_torrent,
@@ -75,28 +76,33 @@ async def delete_episode_history(bangumi_id: int, sort: int):
 
 
 @router.post("/api/rss/download-history/{bangumi_id}/{sort}")
-async def add_episode_history(bangumi_id: int, sort: int):
+async def add_episode_history(bangumi_id: int, sort: int, account=Depends(current)):
     """Manually mark a missing episode as downloaded (source='manual')."""
     from ..db.mapping_changes import ensure_idle
-    ensure_idle(bangumi_id)
-    data.mark_downloaded(
-        bangumi_id, sort,
-        guid="", source="manual", pub_date="", info_hash="",
-    )
+    async with episode_download.subscription_lock(bangumi_id):
+        ensure_idle(bangumi_id)
+        if data.is_downloaded(bangumi_id, sort):
+            admin(account)
+        data.mark_downloaded(
+            bangumi_id, sort,
+            guid="", source="manual", pub_date="", info_hash="",
+        )
     return {"ok": True}
 
 
 @router.post("/api/rss/download-history/{bangumi_id}/{sort}/upload")
-async def upload_episode_torrent(bangumi_id: int, sort: int, file: UploadFile = File(...)):
-    return await _submit_uploaded_episode(bangumi_id, sort, file, replace=False)
+async def upload_episode_torrent(bangumi_id: int, sort: int, file: UploadFile = File(...),
+                                 account=Depends(current)):
+    return await _submit_uploaded_episode(bangumi_id, sort, file, replace=False,
+                                          add_only=account.role != "admin")
 
 
-@router.post("/api/rss/download-history/{bangumi_id}/{sort}/replace")
+@router.post("/api/rss/download-history/{bangumi_id}/{sort}/replace", dependencies=[Depends(admin)])
 async def replace_episode_torrent(bangumi_id: int, sort: int, file: UploadFile = File(...)):
     return await _submit_uploaded_episode(bangumi_id, sort, file, replace=True)
 
 
-async def _submit_uploaded_episode(bangumi_id: int, sort: int, file: UploadFile, *, replace: bool):
+async def _submit_uploaded_episode(bangumi_id: int, sort: int, file: UploadFile, *, replace: bool, add_only: bool = False):
     if not file.filename or not file.filename.lower().endswith(".torrent"):
         raise HTTPException(400, "Only .torrent files are accepted")
     tmp = tempfile.NamedTemporaryFile(suffix=".torrent", delete=False)
@@ -118,7 +124,7 @@ async def _submit_uploaded_episode(bangumi_id: int, sort: int, file: UploadFile,
             tmp.name, bangumi_id, sort, "edit" if replace else "add",
             guid=torrent_name,
             pub_date=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-            replace_existing=replace,
+            replace_existing=replace, add_only=add_only,
         )
         return {"ok": True, "torrent_name": torrent_name, "info_hash": info_hash}
     except HTTPException:

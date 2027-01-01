@@ -247,50 +247,14 @@ export async function waitForInitialPoll(bangumiId: number, onProgress?: (msg: s
   }
 }
 
-/** Subscribe and stream enrichment progress via NDJSON.
- *  Returns the enriched SubscriptionOut on success. */
+/** 保存订阅并等待服务端完成本次补全和下载轮询。 */
 export async function createSubscriptionWithProgress(
   sub: SubscriptionIn,
   onProgress: (msg: string) => void,
-  isNew = false,
 ): Promise<SubscriptionOut> {
-  // 1. Create subscription (fast, no enrichment)
   const subRes = await createSubscription(sub);
-
-  if (isNew) {
-    await waitForInitialPoll(sub.bangumi_id, onProgress);
-    return (await listSubscriptions()).find(s => s.bangumi_id === sub.bangumi_id) ?? subRes;
-  }
-
-  // 2. Stream enrichment progress via NDJSON
-  const enrichRes = await fetch(
-    `${API_BASE}/subscriptions/${sub.bangumi_id}/enrich-stream`,
-    { method: "POST" },
-  );
-  if (!enrichRes.ok) throw new Error(`Enrich stream HTTP ${enrichRes.status}`);
-
-  const reader = enrichRes.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop()!; // keep incomplete last line
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const evt = JSON.parse(line);
-      if (evt.type === "step") onProgress(evt.message);
-      if (evt.type === "error") throw new Error(evt.message);
-      if (evt.type === "done") {
-        if (evt.result) Object.assign(subRes, evt.result);
-        return subRes;
-      }
-    }
-  }
-  throw new Error("Enrich stream ended without done event");
+  await waitForInitialPoll(sub.bangumi_id, onProgress);
+  return (await listSubscriptions()).find(s => s.bangumi_id === sub.bangumi_id) ?? subRes;
 }
 
 export async function deleteSubscription(bangumiId: number, deleteFiles?: boolean): Promise<void> {
@@ -372,9 +336,12 @@ export async function updateSubscription(bangumiId: number, fields: Record<strin
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
-export async function deleteSubscriptionRss(bangumiId: number, type: 'primary' | 'backup'): Promise<{ deleted: boolean }> {
+export async function deleteSubscriptionRss(bangumiId: number, type: 'primary' | 'backup'): Promise<{ deleted: boolean; warnings: string[] }> {
   const res = await fetch(`${API_BASE}/subscriptions/${bangumiId}/rss?type=${type}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const error = await res.json().catch(() => null);
+    throw new Error(error?.detail || `HTTP ${res.status}`);
+  }
   return res.json();
 }
 

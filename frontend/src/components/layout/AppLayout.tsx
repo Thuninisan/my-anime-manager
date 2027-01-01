@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import { useEffect, useState } from 'react';
 import { watch, type Overview } from '@/api/watch';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -14,15 +15,19 @@ function IconSync({size=20}: {size?:number}) {
 
 /* Page metadata for header display */
 const PAGE_META: Record<string, { title: string; Icon: typeof IconTorrent }> = {
+  '/account': { title: '我的账号', Icon: IconUser },
   '/torrent': { title: 'Torrent Processing', Icon: IconTorrent },
   '/rss': { title: 'RSS Management', Icon: IconRss },
-  '/watch-sync': { title: 'Watch Sync', Icon: IconSync },
+  '/watch-admin': { title: '同步管理', Icon: IconSync },
+  '/watch-sync': { title: '观看同步', Icon: IconSync },
   '/settings': { title: 'Settings', Icon: IconSettings },
   '/resources': { title: 'Resources', Icon: IconResources },
   '/explore': { title: 'Explore', Icon: IconExplore },
 };
 
 export default function AppLayout() {
+  const account = useAccount();
+  const isAdmin = account.role === 'admin';
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -115,9 +120,20 @@ export default function AppLayout() {
             }`}
           >
             <span className="group-hover:scale-110 transition-transform"><IconSync /></span>
-            <span className="text-xs font-semibold tracking-wide">Watch Sync</span>{expired > 0 && <span className="text-destructive text-xs">{expired}</span>}
+            <span className="text-xs font-semibold tracking-wide">观看同步</span>{expired > 0 && <span className="text-destructive text-xs">{expired}</span>}
           </button>
-          <button
+          {isAdmin && <button
+            onClick={() => navigate('/watch-admin')}
+            className={`flex items-center gap-3 p-3 rounded-lg group cursor-pointer text-left transition-all ${
+              location.pathname === '/watch-admin'
+                ? 'text-primary font-bold bg-accent/20 border-l-2 border-primary'
+                : 'text-muted-foreground hover:bg-muted border-l-2 border-transparent'
+            }`}
+          >
+            <span className="group-hover:scale-110 transition-transform"><IconSync /></span>
+            <span className="text-xs font-semibold tracking-wide">同步管理</span>
+          </button>}
+          {isAdmin && <button
             onClick={() => navigate('/settings')}
             className={`flex items-center gap-3 p-3 rounded-lg group cursor-pointer text-left transition-all ${
               location.pathname === '/settings'
@@ -127,10 +143,9 @@ export default function AppLayout() {
           >
             <span className="group-hover:scale-110 transition-transform"><IconSettings /></span>
             <span className="text-xs font-semibold tracking-wide">Settings</span>
-          </button>
+          </button>}
         </nav>
 
-        {/* Bottom CTA */}
         <button
           onClick={() => navigate('/rss')}
           className="mt-auto bg-primary text-primary-foreground py-3 px-6 rounded-lg text-xs font-semibold tracking-wide flex items-center justify-center gap-2 shadow-md hover:opacity-90 active:scale-95 transition-all cursor-pointer"
@@ -173,16 +188,10 @@ export default function AppLayout() {
                 <span className="text-muted-foreground"><IconNotifications /></span>
                 <span className="absolute top-2 right-2 w-2 h-2 bg-primary rounded-full border-2 border-background" />
               </button>
-              <button
-                onClick={toggleTheme}
-                className="flex items-center gap-1 p-1 pr-3 hover:bg-muted rounded-full transition-colors border border-border/30 cursor-pointer"
-              >
-                <div className="w-8 h-8 rounded-full bg-accent/20 border-2 border-accent shadow-sm flex items-center justify-center">
-                  <span className="text-sm text-accent font-bold">
-                    {theme === 'dark' ? '🌙' : '☀️'}
-                  </span>
-                </div>
-                <span className="text-muted-foreground ml-1"><IconUser /></span>
+              <button onClick={() => navigate('/account')}
+                className="flex items-center gap-2 px-3 py-2 hover:bg-muted rounded-full border cursor-pointer text-sm">
+                <IconUser /><span className="max-w-36 truncate">{account.username}</span>
+                <span className="text-muted-foreground text-xs">{account.role}</span>
               </button>
             </div>
           </div>

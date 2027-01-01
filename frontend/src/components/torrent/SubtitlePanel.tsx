@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import { useState } from 'react';
 import { subtitleLanguage, languageLabels, type SubtitleFile, type SubtitleState } from '@/lib/subtitleMatching';
 
@@ -7,6 +8,7 @@ export default function SubtitlePanel({ state, files, onAssociate, onUnlink, onD
   onUnlink: (id: string) => void;
   onDelete: (file: SubtitleFile) => Promise<void>;
 }) {
+  const isAdmin = useAccount().role === 'admin';
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const pending = state.candidates.length > 0;
@@ -28,7 +30,7 @@ export default function SubtitlePanel({ state, files, onAssociate, onUnlink, onD
           <span className="break-all" title={file.path}>{file.name}<span className="text-muted-foreground"> · {languageLabels[subtitleLanguage(file.name)]} · {file.source === 'torrent' ? '种子' : '上传'} · {file.path.split('.').pop()?.toUpperCase()}</span>{file.source === 'torrent' && <span className="block text-muted-foreground">{file.path}</span>}</span>
         </label>
         {state.linked.some(s => s.id === file.id) && <button type="button" className="text-muted-foreground cursor-pointer shrink-0" onClick={() => onUnlink(file.id)}>解除关联</button>}
-        {file.source === 'upload' && <button type="button" className="text-destructive cursor-pointer shrink-0" onClick={async () => { try { await onDelete(file); setError(''); } catch (e) { setError(e instanceof Error ? e.message : '删除失败'); } }}>删除</button>}
+        {isAdmin && file.source === 'upload' && <button type="button" className="text-destructive cursor-pointer shrink-0" onClick={async () => { try { await onDelete(file); setError(''); } catch (e) { setError(e instanceof Error ? e.message : '删除失败'); } }}>删除</button>}
       </div>)}
       {error && <p role="alert" className="text-destructive">{error}</p>}
     </div>}

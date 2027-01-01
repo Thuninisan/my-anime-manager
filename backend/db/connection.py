@@ -75,7 +75,9 @@ def get_engine() -> Engine:
         with engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             connection.exec_driver_sql("DROP TABLE IF EXISTS mapping_sync_state")
+            from .watch import migrate_watch
             Base.metadata.create_all(connection)
+            migrate_watch(connection)
             from .persistence_migration import upgrade
             from .business_data_migration import add_columns, assign, migrate_nodes
             add_columns(connection)

@@ -1,7 +1,9 @@
 """映射变更的持久化凭证、互斥检查和事务提交。"""
 
+import asyncio
 import hashlib
 import json
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
@@ -15,6 +17,27 @@ from .download_episode_mapping import save as save_episode_mapping
 
 class MappingConflict(ValueError):
     pass
+
+
+_rss_cleanup_owners = {}
+
+
+def _current_task():
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
+@contextmanager
+def rss_cleanup(bangumi_id):
+    """来源清理期间拒绝其他任务修改订阅、历史或映射。"""
+    ensure_idle(bangumi_id)
+    _rss_cleanup_owners[bangumi_id] = _current_task()
+    try:
+        yield
+    finally:
+        _rss_cleanup_owners.pop(bangumi_id, None)
 
 
 def snapshot(session, bangumi_id):
@@ -37,6 +60,8 @@ def read_snapshot(bangumi_id):
 
 
 def ensure_idle_in_session(session, bangumi_id, *, exclude=None):
+    if bangumi_id in _rss_cleanup_owners and _rss_cleanup_owners[bangumi_id] is not _current_task():
+        raise MappingConflict("此订阅正在删除 RSS 来源及文件，请等待完成后重试")
     rows = session.scalars(select(MappingChangeTask).where(MappingChangeTask.bangumi_id == bangumi_id))
     for row in rows:
         if row.task_id == exclude:

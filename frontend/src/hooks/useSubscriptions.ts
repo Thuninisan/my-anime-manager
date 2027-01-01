@@ -70,13 +70,11 @@ export function useSubscriptions(): UseSubscriptionsReturn {
     let sub: SubscriptionOut;
     try {
       if (onProgress) {
-        sub = await rssApi.createSubscriptionWithProgress(body, onProgress, !existing);
+        sub = await rssApi.createSubscriptionWithProgress(body, onProgress);
       } else {
         sub = await rssApi.createSubscription(body);
-        if (!existing) {
-          await rssApi.waitForInitialPoll(body.bangumi_id);
-          sub = (await rssApi.listSubscriptions()).find(s => s.bangumi_id === body.bangumi_id) ?? sub;
-        }
+        await rssApi.waitForInitialPoll(body.bangumi_id);
+        sub = (await rssApi.listSubscriptions()).find(s => s.bangumi_id === body.bangumi_id) ?? sub;
       }
     } catch (error) {
       await refresh();

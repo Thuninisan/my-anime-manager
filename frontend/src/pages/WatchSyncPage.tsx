@@ -1,3 +1,4 @@
+import { BindingSetup } from '@/components/watch/BindingSetup';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -14,15 +15,17 @@ import {
 import { Button } from '@/components/ui/button';
 import { BindingDialog } from '@/components/watch/BindingDialog';
 import { PreviewTree } from '@/components/watch/PreviewTree';
-const tabs = ['Overview', 'Bindings', 'History', 'Pending', 'Reconciliation'];
-export default function WatchSyncPage() {
+type Mapping = { path: string; targets: number[][] };
+export default function WatchSyncPage({ manage = false }: { manage?: boolean }) {
+  const tabs = ['概览', '账号绑定', '历史记录', '待处理', '同步预览', '手动映射'];
+  const [mappings, setMappings] = useState<Mapping[]>([]);
   const navigate = useNavigate();
   const [tab, select] = useState(0),
     [page, setPage] = useState(0),
     [version, refresh] = useState(0);
   const [bindings, setBindings] = useState<Binding[]>([]),
     [jobs, setJobs] = useState<Job[]>([]);
-  const [overview, stats] = useState<Overview>({ expired: 0, counts: {} });
+  const [overview, stats] = useState<Overview>({ expired: 0, counts: {}, server_configured: false });
   const [filter, choose] = useState(''),
     [status, setStatus] = useState('');
   const [dialog, open] = useState<{ binding?: Binding; reauth: boolean }>();
@@ -31,9 +34,9 @@ export default function WatchSyncPage() {
   useEffect(() => {
     let live = true;
     async function load() {
-      const [b, o, h, c] = await Promise.all([
-        watch<Binding[]>('bindings'),
-        watch<Overview>('overview'),
+      const [b, o, h, maps] = await Promise.all([
+        watch<Binding[]>('bindings?manage=' + manage),
+        watch<Overview>('overview?manage=' + manage),
         watch<Job[]>(
           (tab === 3 ? 'pending' : 'history') +
             '?page=' +
@@ -41,11 +44,12 @@ export default function WatchSyncPage() {
             '&binding=' +
             filter +
             '&status=' +
-            status,
+            status + '&manage=' + manage,
         ),
-        watch<{ server?: string }>('server'),
+        tab === 5 ? watch<Mapping[]>('mappings') : [],
       ]);
       if (live) {
+        setMappings(maps);
         setBindings(b);
         stats(o);
         setJobs(
@@ -55,7 +59,7 @@ export default function WatchSyncPage() {
               : job,
           ),
         );
-        configured(!!c.server);
+        configured(o.server_configured);
       }
     }
     load().catch(report);
@@ -64,7 +68,7 @@ export default function WatchSyncPage() {
       live = false;
       clearInterval(timer);
     };
-  }, [tab, page, filter, status, version]);
+  }, [tab, page, filter, status, version, manage]);
   useEffect(() => () => open(undefined), []);
   function change(t: number) {
     select(t);
@@ -107,20 +111,20 @@ export default function WatchSyncPage() {
     <div className="space-y-5">
       <div className="flex justify-between items-center">
         <div>
-          <h2 className="text-2xl text-primary font-bold">Watch Sync</h2>
+          <h2 className="text-2xl text-primary font-bold">{manage ? '同步管理' : '观看同步'}</h2>
           <p className="text-muted-foreground text-sm mt-1">
             Jellyfin → Bangumi · 观看记录同步
           </p>
         </div>
-        <Button
+        {manage && <Button
           variant="outline"
           onClick={() => navigate('/settings?tab=jellyfin')}
         >
           连接设置
-        </Button>
+        </Button>}
       </div>
       <div className="flex gap-4 border-b border-border overflow-x-auto">
-        {tabs.map((name, i) => (
+        {tabs.map((name, i) => manage && i === 4 ? null : (
           <button
             key={name}
             onClick={() => change(i)}
@@ -141,12 +145,12 @@ export default function WatchSyncPage() {
           className="text-destructive cursor-pointer"
           onClick={() => change(1)}
         >
-          {overview.expired} 组授权失效，请重新授权
+          {overview.expired} 组授权失效，请由账号本人重新授权
         </button>
       )}
       {ready === false && (
         <div className={panel}>
-          请先在 Settings → Jellyfin 中配置服务器并生成 Webhook 密钥。
+          {manage ? '请先在连接设置中配置 Jellyfin 和 Webhook。' : '请联系管理员配置 Jellyfin 和 Webhook。'}
         </div>
       )}
       {tab === 0 && (
@@ -177,16 +181,16 @@ export default function WatchSyncPage() {
       )}
       {tab === 1 && (
         <>
-          <Button disabled={!ready} onClick={() => open({ reauth: false })}>
-            新增绑定
-          </Button>
+          {ready && (manage || !bindings.length) && (
+            <BindingSetup manage={manage} bindings={bindings} reload={() => refresh(x => x + 1)} />
+          )}
           {bindings.map((b) => (
             <section className={panel} key={b.id}>
               <div className="flex justify-between">
                 <strong>
-                  {b.name} · #{b.bgm}
+                  {manage && (b.username ?? '未分配')}{manage && ' · '}{b.name}{b.bgm && ' · #' + b.bgm}
                 </strong>
-                <span>{b.status}</span>
+                <span>{b.status === 'pending' ? '待授权' : b.status}</span>
               </div>
               <p>
                 {b.policy.libraries.length} 个媒体库 ·{' '}
@@ -195,48 +199,27 @@ export default function WatchSyncPage() {
                   : '仅 Webhook'}
               </p>
               <div className="flex gap-2 flex-wrap">
-                <Button
-                  variant="outline"
-                  onClick={() => open({ binding: b, reauth: false })}
-                >
-                  编辑策略
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => open({ binding: b, reauth: true })}
-                >
-                  重新授权
-                </Button>
-                {b.status !== 'expired' && (
-                  <Button
-                    variant="ghost"
-                    onClick={() =>
-                      mutate('bindings/' + b.id, 'PATCH', {
-                        paused: b.status === 'active',
-                      })
-                    }
-                  >
-                    {b.status === 'active' ? '暂停' : '恢复'}
+                {!manage && <>
+                  <Button variant="outline" onClick={() => open({ binding: b, reauth: false })}>
+                    {b.policy.libraries.length ? '编辑策略' : '选择媒体库'}
                   </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  className="text-destructive"
-                  onClick={async () => {
-                    if (!confirm('解绑并清除凭证，取消待执行任务？')) return;
-                    const keep = confirm(
-                      '保留脱敏历史？确定保留，取消则进入删除历史确认。',
-                    );
-                    if (!keep && !confirm('确认同时删除该绑定的同步历史？'))
-                      return;
-                    await mutate(
-                      'bindings/' + b.id + '?keep=' + keep,
-                      'DELETE',
-                    );
-                  }}
-                >
-                  解绑
-                </Button>
+                  <Button disabled={!b.policy.libraries.length} onClick={() => open({ binding: b, reauth: true })}>
+                    {b.bgm ? '更新授权' : '授权 Bangumi'}
+                  </Button>
+                  {['active', 'paused'].includes(b.status) && (
+                    <Button variant="ghost" onClick={() =>
+                      mutate('bindings/' + b.id, 'PATCH', { paused: b.status === 'active' })
+                    }>{b.status === 'active' ? '暂停' : '恢复'}</Button>
+                  )}
+                  {b.bgm && <Button variant="ghost" onClick={() => {
+                    if (confirm('取消未完成任务并解除 Bangumi 授权？将保留 Jellyfin、个人策略与历史。'))
+                      void mutate('bindings/' + b.id + '/detach?keep_jelly=true');
+                  }}>解除 Bangumi 授权</Button>}
+                </>}
+                <Button variant="ghost" className="text-destructive" onClick={() => {
+                  if (confirm('确认完整解绑 ' + b.name + '？将清除凭证和个人策略，取消未完成任务，保留历史。'))
+                    void mutate('bindings/' + b.id + '/detach');
+                }}>完整解绑</Button>
               </div>
             </section>
           ))}
@@ -248,12 +231,19 @@ export default function WatchSyncPage() {
           close={(id) => {
             open(undefined);
             refresh((x) => x + 1);
-            if (id && confirm('是否预览已有观看记录？'))
+            if (id && confirm('是否预览全部已有观看记录？确认预览后还需选择要同步的项目。'))
               void scan(id, 'history');
           }}
         />
       )}
-      {tab >= 2 && (
+      {tab === 5 && <section className={panel}>
+        <p>{manage ? '在待处理任务中修正映射，变更将对所有账号生效。' : '全局共享映射 · 只读'}</p>
+        {!mappings.length && <p>暂无手动映射</p>}
+        {mappings.map(m => <div key={m.path} className="break-all">
+          {m.path} → {m.targets.map(t => t.join('/')).join('、')}
+        </div>)}
+      </section>}
+      {tab >= 2 && tab <= 4 && (
         <div className="flex gap-3 items-center flex-wrap">
           <select
             className={field + ' max-w-xs'}
@@ -307,8 +297,8 @@ export default function WatchSyncPage() {
       )}
       {tab === 4 && (
         <p className="text-sm text-muted-foreground">
-          预览仅查询，不写入。结果保留 24 小时，可从 History 打开。定期检查在
-          Bindings 中按账号设置。
+          预览仅查询，不写入。结果保留 24 小时，可从历史记录打开。定期检查在
+          账号绑定中按账号设置。
         </p>
       )}
       {preview && tab === 4 && (
@@ -341,12 +331,17 @@ export default function WatchSyncPage() {
               >
                 {j.status}
               </span>
-              {j.status === 'pending' && (
+              {manage && tab === 2 && ['succeeded', 'skipped', 'cancelled', 'failed'].includes(j.status) && (
+                <Button variant="ghost" className="text-destructive" onClick={() => {
+                  if (confirm('永久删除这条同步历史？')) void mutate('history/' + j.id, 'DELETE');
+                }}>删除历史</Button>
+              )}
+              {manage && j.status === 'pending' && (
                 <Button variant="outline" onClick={() => fix(j)}>
                   修正映射
                 </Button>
               )}
-              {['failed', 'retry'].includes(j.status) && (
+              {!manage && bindings.some(b => b.id === j.binding) && ['failed', 'retry'].includes(j.status) && (
                 <Button
                   variant="outline"
                   onClick={() => mutate('jobs/' + j.id + '/retry')}
@@ -354,7 +349,7 @@ export default function WatchSyncPage() {
                   重试
                 </Button>
               )}
-              {j.run && (
+              {!manage && j.run && (
                 <Button
                   variant="outline"
                   onClick={async () => {

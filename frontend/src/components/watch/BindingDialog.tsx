@@ -16,86 +16,43 @@ import {
   type Binding,
   type Choice,
 } from '@/api/watch';
-const defaults: Policy = {
-  libraries: [],
-  add: true,
-  finish: false,
-  manual: true,
-  held: 'keep',
-  undo: false,
-  undo_mode: 'owned',
-  hours: 0,
-  strategy: 'add',
-};
 export function BindingDialog({
-  binding,
-  reauth,
-  close,
+  binding, reauth, defaults, close,
 }: {
   binding?: Binding;
+  defaults?: Policy;
   reauth: boolean;
   close: (id?: string) => void;
 }) {
-  const [step, go] = useState(reauth ? 1 : binding ? 2 : 0);
-  const [users, setUsers] = useState<Choice[]>([]),
-    [libs, setLibs] = useState<Choice[]>([]);
-  const [user, choose] = useState(binding?.jelly ?? ''),
-    [token, type] = useState('');
-  const [identity, verify] = useState<{ id: number; name: string }>();
+  const [step, go] = useState(defaults ? 3 : reauth ? 1 : 2);
+  const [libs, setLibs] = useState<Choice[]>([]);
+  const [token, type] = useState('');
   const [busy, wait] = useState(false);
-  const [p, set] = useState(binding?.policy ?? defaults);
+  const [p, set] = useState<Policy>(binding?.policy ?? defaults!);
   useEffect(() => {
-    if (!binding) watch<Choice[]>('users').then(setUsers).catch(report);
-    return () => type('');
-  }, [binding]);
-  useEffect(() => {
-    if (user && !reauth) {
-      let live = true;
-      watch<Choice[]>('libraries?user=' + user)
-        .then((x) => {
-          if (live) setLibs(x);
-        })
-        .catch(report);
-      return () => {
-        live = false;
-      };
-    }
-  }, [user, reauth]);
+    if (!binding || reauth) return;
+    let live = true;
+    watch<Choice[]>('libraries').then((choices) => {
+      if (!live) return;
+      setLibs(choices);
+      set(old => ({ ...old, libraries: old.libraries.filter(id => choices.some(l => l.id === id)) }));
+    }).catch(report);
+    return () => { live = false; };
+  }, [binding, reauth]);
+
   async function next() {
     wait(true);
     try {
-      if (step === 1) {
-        if (reauth) {
-          await watch('bindings/' + binding!.id + '/reauthorize', 'POST', {
-            token,
-          });
-          close();
-          return;
-        }
-        verify(
-          await watch<{ id: number; name: string }>('identity/verify', 'POST', {
-            token,
-          }),
-        );
+      if (step === 1 && binding) {
+        await watch('bindings/' + binding.id + '/reauthorize', 'POST', { token });
+        close(binding.bgm ? undefined : binding.id);
+      } else if (step === 2) {
+        go(3);
+      } else {
+        if (binding) await watch('bindings/' + binding.id, 'PATCH', { policy: p });
+        else await watch('defaults', 'PATCH', p);
+        close();
       }
-      if (step === 3) {
-        if (binding) {
-          await watch('bindings/' + binding.id, 'PATCH', { policy: p });
-          close();
-        } else
-          close(
-            (
-              await watch<{ id: string }>('bindings', 'POST', {
-                policy: p,
-                token,
-                user,
-                bgm: identity?.id,
-              })
-            ).id,
-          );
-        return;
-      }
-      go(step + 1);
     } catch (e) {
       report(e);
     } finally {
@@ -112,35 +69,10 @@ export function BindingDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {reauth
-              ? '重新授权'
-              : binding
-                ? '编辑绑定'
-                : '新增绑定 · ' + (step + 1) + ' / 4'}
+            {defaults ? '默认策略 · 仅影响新绑定' : reauth ? '授权 Bangumi' : '个人同步策略'}
           </DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-4 text-sm max-h-[65vh] overflow-auto">
-          {step === 0 && (
-            <label>
-              Jellyfin 用户
-              <select
-                className={field}
-                value={user}
-                onChange={(e) => {
-                  choose(e.target.value);
-                  setLibs([]);
-                  set({ ...p, libraries: [] });
-                }}
-              >
-                <option value="">选择用户</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
           {step === 1 && (
             <label>
               Bangumi Access Token
@@ -152,12 +84,6 @@ export function BindingDialog({
                 className={field}
               />
             </label>
-          )}
-          {identity && step > 1 && (
-            <p className="font-semibold text-primary">
-              {users.find((x) => x.id === user)?.name} → {identity.name} · #
-              {identity.id}
-            </p>
           )}
           {step === 2 && (
             <>
@@ -255,7 +181,7 @@ export function BindingDialog({
           <Button variant="ghost" disabled={busy} onClick={() => close()}>
             取消
           </Button>
-          {!reauth && step > (binding ? 2 : 0) && (
+          {binding && step === 3 && (
             <Button
               variant="outline"
               disabled={busy}
@@ -268,7 +194,6 @@ export function BindingDialog({
             onClick={next}
             disabled={
               busy ||
-              !user ||
               (step === 1 && !token.trim()) ||
               (step === 2 && !p.libraries.length)
             }
@@ -278,7 +203,7 @@ export function BindingDialog({
               : step === 1
                 ? '验证授权'
                 : step === 3
-                  ? '保存绑定'
+                  ? '保存策略'
                   : '下一步'}
           </Button>
         </DialogFooter>

@@ -243,3 +243,21 @@ class WorkflowRecovery(Base):
     lease_expires_at: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class Account(Base):
+    """本地账号。"""
+    __tablename__ = "mam_accounts"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(unique=True)
+    password_hash: Mapped[str]
+    role: Mapped[str]
+    enabled: Mapped[bool] = mapped_column(default=True)
+
+
+class LoginSession(Base):
+    """仅持久化会话令牌摘要。"""
+    __tablename__ = "mam_sessions"
+    digest: Mapped[str] = mapped_column(primary_key=True)
+    account_id: Mapped[str] = mapped_column(index=True)
+    expires: Mapped[int] = mapped_column(index=True)

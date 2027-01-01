@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, exists, select
 
 from ...clients.watch import Remote, guid, items, jelly
+from ...db.models import Account
 from ...db.watch import Binding, Job, Run, Server, db
 from .mapping import Catalog, translate
 from .sync import Ambiguous, sync_target
@@ -19,9 +20,16 @@ SCANS = ("scheduled", "history", "diff")
 TERMINAL = ("succeeded", "skipped", "cancelled")
 
 
+def enabled_owner():
+    return Binding.mam_user_id.is_(None) | Binding.mam_user_id.in_(
+        select(Account.id).where(Account.enabled)
+    )
+
+
 def enqueue(s, b, row):
     s.add(
         Job(
+            mam_user_id=b.mam_user_id,
             binding=b.id,
             item=row["item"],
             kind="selected",
@@ -45,7 +53,7 @@ async def scan(server, b, mode):
         scanned += 1
         if scanned % 50 == 0:
             with db() as s:
-                current = s.get(Binding, b.id)
+                current = s.scalar(select(Binding).where(Binding.id == b.id, enabled_owner()))
                 if (
                     not current
                     or current.status != "active"
@@ -89,7 +97,7 @@ async def scan(server, b, mode):
                 }
             )
     with db(True) as s:
-        current = s.get(Binding, b.id)
+        current = s.scalar(select(Binding).where(Binding.id == b.id, enabled_owner()))
         if (
             not current
             or current.status != "active"
@@ -106,6 +114,7 @@ async def scan(server, b, mode):
             if row["action"] == "待修正" and row["item"] not in pending:
                 s.add(
                     Job(
+                        mam_user_id=current.mam_user_id,
                         binding=b.id,
                         kind="review",
                         item=row["item"],
@@ -129,7 +138,7 @@ async def scan(server, b, mode):
                         and row["played"]
                     )
                 ):
-                    enqueue(s, b, row)
+                    enqueue(s, current, row)
         run = Run(binding=b.id, mode=mode, rows=rows, revision=b.revision)
         s.add(run)
         s.flush()
@@ -222,7 +231,7 @@ def maintain():
             )
         s.execute(delete(Run).where(Run.mode != "baseline", Run.created < now - 86400))
         for b in s.scalars(
-            select(Binding).where(Binding.status == "active", Binding.next_check <= now)
+            select(Binding).where(Binding.status == "active", enabled_owner(), Binding.next_check <= now)
         ):
             if b.policy["hours"]:
                 if not s.scalar(
@@ -234,7 +243,7 @@ def maintain():
                         )
                     )
                 ):
-                    s.add(Job(binding=b.id, kind="scheduled", item=""))
+                    s.add(Job(mam_user_id=b.mam_user_id, binding=b.id, kind="scheduled", item=""))
                 b.next_check = now + b.policy["hours"] * 3600
 
 
@@ -244,7 +253,7 @@ async def step(scans=None):
             select(Job)
             .join(Binding, Binding.id == Job.binding)
             .where(
-                Binding.status == "active",
+                Binding.status == "active", enabled_owner(),
                 Job.status.in_(("queued", "retry", "running")),
                 Job.due <= time(),
             )
@@ -302,7 +311,7 @@ async def step(scans=None):
             )
             if status == "blocked":
                 current = s.get(Binding, b.id)
-                if current.credential == b.credential and current.status == "active":
+                if current and current.credential == b.credential and current.status == "active":
                     current.status = "expired"
                 else:
                     row.status = "queued"

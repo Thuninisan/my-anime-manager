@@ -21,3 +21,4 @@ backend/data/resource_monitor
 backend/data/mam.sqlite3*
 
 **/watch-sync.key
+**/mam-setup.key

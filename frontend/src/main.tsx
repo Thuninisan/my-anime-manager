@@ -1,3 +1,4 @@
+import AuthGate from '@/components/layout/AuthGate';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
@@ -17,6 +18,6 @@ const router = createBrowserRouter([
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <AuthGate><RouterProvider router={router} /></AuthGate>
   </StrictMode>,
 );

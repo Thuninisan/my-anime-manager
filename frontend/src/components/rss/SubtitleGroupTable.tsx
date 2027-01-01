@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import { useState } from 'react';
 import type { BangumiRssResponse, RssFeedResponse, SubscriptionOut } from '@/types/preview';
 import TagFilterPanel from './TagFilterPanel';
@@ -58,6 +59,7 @@ export default function SubtitleGroupTable({
   onToggleFeed, onToggleTag, onToggleTagBox, onSubscribe, getSubMode,
   takenRoles, onDeleteRss, subscribingId, excludePatterns, onExcludeChange,
 }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   const [deleteTarget, setDeleteTarget] = useState<'primary' | 'backup' | null>(null);
 
   if (result.groups.length === 0) {
@@ -140,7 +142,9 @@ export default function SubtitleGroupTable({
 
 
                   {/* Subscribe buttons — three states */}
-                  {subMode ? (
+                  {subMode && !isAdmin ? (
+                    <span className="text-xs text-muted-foreground">{subMode === 'primary' ? '已订阅: 主' : '已订阅: 副'}</span>
+                  ) : subMode ? (
                     // Subscribed: badge with hover → delete
                     <span
                       className={`text-xs px-2.5 py-1.5 rounded-full font-semibold cursor-pointer group/badge transition-colors ${subMode === 'primary'

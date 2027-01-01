@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from ... import config
 from ...clients.qbittorrent import login as qb_login, delete_torrent, get_torrents_by_hashes
 from ...data import (
+    is_downloaded,
     list_subscriptions, get_all_episodes,
     mark_downloaded, reset_fail_count, increment_fail_count, MAX_FAIL_COUNT,
 )
@@ -171,7 +172,8 @@ _subscription_nfo_tasks: dict[asyncio.Task, int] = {}
 
 async def wait_for_subscription(bangumi_id: int):
     """新提交被任务状态阻止后，等待已有提交与后台 NFO 完成。"""
-    locks = [lock for key, (lock, _) in tuple(_episode_locks.items()) if key[1] == bangumi_id]
+    locks = [lock for key, (lock, _) in tuple(_episode_locks.items())
+             if key[0] == "submit" and key[1] == bangumi_id]
     for lock in locks:
         async with lock:
             pass
@@ -204,6 +206,11 @@ async def _episode_lock(key: tuple):
             _episode_locks[key] = (lock, users - 1)
 
 
+def subscription_lock(bangumi_id: int):
+    """来源删除与单集提交共用订阅锁，避免清理期间新增媒体。"""
+    return _episode_lock(("subscription", bangumi_id, 0))
+
+
 async def _generate_nfo(bangumi_id, sort, target, mapping, series_name, overwrite,
                         metadata_ctx, path_template):
     """后台元数据生成失败仅记录日志，不影响下载提交。"""
@@ -225,12 +232,14 @@ async def submit_episode(
     torrent_path: str, bangumi_id: int, sort: int, source: str, *,
     guid: str, sub: dict | None = None, pub_date: str = "",
     metadata_ctx: MetadataContext | None = None, replace_existing: bool = False,
-    rss_ref=None, automatic_replace: bool = False,
+    rss_ref=None, automatic_replace: bool = False, add_only: bool = False,
 ) -> str | None:
     """准备单集下载目标，执行下载并独立生成 NFO；RSS 跳过时返回 None。"""
-    async with _episode_lock(("submit", bangumi_id, sort)):
+    async with subscription_lock(bangumi_id), _episode_lock(("submit", bangumi_id, sort)):
         from ...db.mapping_changes import ensure_idle
         ensure_idle(bangumi_id)
+        if add_only and is_downloaded(bangumi_id, sort):
+            raise HTTPException(403, "仅管理员可替换已有下载")
         current = next((s for s in list_subscriptions() if s["bangumi_id"] == bangumi_id), None)
         if current is None:
             raise HTTPException(404, "订阅不存在")

@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
+from .routes_auth import admin
 from ..db import resources
 from ..db import resource_recognitions
 from ..db.resource_sources import list_sources
@@ -40,7 +41,7 @@ def collection_status():
     return worker.status()
 
 
-@router.get("/sources")
+@router.get("/sources", dependencies=[Depends(admin)])
 def get_sources():
     return list(list_sources().values())
 
@@ -50,7 +51,7 @@ def list_bangumi_resources():
     return resource_recognitions.list_bangumi_resources()
 
 
-@router.post("/sources")
+@router.post("/sources", dependencies=[Depends(admin)])
 async def add_source(body: SourceInput):
     try:
         return await sources.add_source(body.name, body.rss_url, body.downloadtag, body.index_type)

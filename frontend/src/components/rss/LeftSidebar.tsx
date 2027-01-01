@@ -1,3 +1,4 @@
+import { useAccount } from '@/api/auth';
 import type { DownloadHistoryResponse, SubscriptionOut } from '@/types/preview';
 
 function getMikanUrl(sub: SubscriptionOut | null): string | undefined {
@@ -52,6 +53,7 @@ export default function LeftSidebar({
   onStartEdit, onExcludeChange, onSaveExclude,
   onSetDeleteType, onConfirmDelete: _onConfirmDelete,
 }: Props) {
+  const isAdmin = useAccount().role === 'admin';
   const isActive = sub?.active !== 0;
   const mikanUrl = getMikanUrl(sub);
 
@@ -150,14 +152,14 @@ export default function LeftSidebar({
                     <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
                   </svg>
                 </button>
-                <button className="bg-card text-destructive p-2.5 rounded-full shadow-md hover:bg-destructive hover:text-destructive-foreground transition-colors cursor-pointer"
+                {isAdmin && <button className="bg-card text-destructive p-2.5 rounded-full shadow-md hover:bg-destructive hover:text-destructive-foreground transition-colors cursor-pointer"
                   onClick={(e) => { e.stopPropagation(); onSetDeleteType('primary'); }}
                   title="Delete primary RSS"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>
                   </svg>
-                </button>
+                </button>}
               </div>
             )}
           </div>
@@ -195,14 +197,14 @@ export default function LeftSidebar({
                       <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
                     </svg>
                   </button>
-                  <button className="bg-card text-destructive p-2.5 rounded-full shadow-md hover:bg-destructive hover:text-destructive-foreground transition-colors cursor-pointer"
+                  {isAdmin && <button className="bg-card text-destructive p-2.5 rounded-full shadow-md hover:bg-destructive hover:text-destructive-foreground transition-colors cursor-pointer"
                     onClick={(e) => { e.stopPropagation(); onSetDeleteType('backup'); }}
                     title="Delete backup RSS"
                   >
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>
                   </svg>
-                </button>
+                </button>}
               </div>
             )}
           </div>

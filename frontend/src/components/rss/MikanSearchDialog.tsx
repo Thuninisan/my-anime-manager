@@ -98,16 +98,13 @@ export default function MikanSearchDialog({ open, bangumiId, bangumiName, meta, 
     setManualError('');
     const toastId = showLoadingToast('订阅中...');
     try {
-      const existed = (await rssApi.listSubscriptions()).some(s => s.bangumi_id === bangumiId);
       await rssApi.manualSubscribe({
         name: bangumiName,
         rss_url: url,
         bangumi_id: bangumiId,
         backup_rss_url: manualBackupUrl.trim(),
       });
-      if (!existed) {
-        await rssApi.waitForInitialPoll(bangumiId, message => updateToast(toastId, message, 'loading'));
-      }
+      await rssApi.waitForInitialPoll(bangumiId, message => updateToast(toastId, message, 'loading'));
       updateToast(toastId, '订阅完成', 'success');
       onManualSubscribed();
     } catch (e: unknown) {
