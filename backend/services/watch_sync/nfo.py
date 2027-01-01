@@ -5,7 +5,6 @@ import json
 import logging
 import os
 from collections import defaultdict
-from functools import partial
 from pathlib import Path
 from threading import Lock
 from xml.etree import ElementTree as ET
@@ -198,53 +197,24 @@ def unique_id(label, *values):
     return next(iter(ids), 0)
 
 
-def season_subject(path):
-    season = path.with_name("season.nfo")
-    if not season.exists():
-        return 0
-    try:
-        info, _, root, _ = read(season)
-    except ERRORS as exc:
-        raise Skip(f"无法读取 season.nfo（{exc}）") from exc
-    if root.tag != "season":
-        raise Skip("season.nfo 根标签不是 season")
-    return unique_id("季文件中的条目 ID", info["ids"][0], *(node.text for node in root.findall("bangumiid")))
-
-
 class EpisodeLookup:
     """同步路由在工作线程扫描文件，网络请求回到应用事件循环。"""
 
     def __init__(self):
-        self.subjects = {}
         self.episodes = {}
 
-    def verify(self, subject, episode):
-        cache = self.subjects if subject else self.episodes
-        key = subject or episode
-        if key not in cache:
+    def subject_for(self, episode):
+        if episode not in self.episodes:
             try:
-                if subject:
-                    rows = from_thread.run(
-                        partial(bangumi.get_episodes, subject, None, strict=True)
-                    )
-                    cache[key] = {
-                        positive_id(row["id"]) for row in rows
-                        if positive_id(row.get("subject_id", subject)) == subject
-                    } - {0}
-                else:
-                    cache[key] = positive_id(from_thread.run(bangumi.get_episode_subject, episode))
+                subject = positive_id(from_thread.run(bangumi.get_episode_subject, episode))
             except httpx.HTTPStatusError as exc:
-                cache[key] = Skip(f"Bangumi 查询失败（ID {key}，HTTP {exc.response.status_code}）")
+                raise Skip(f"章节 {episode} 查询失败（HTTP {exc.response.status_code}）") from exc
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                cache[key] = Skip(f"Bangumi 查询失败（ID {key}，{type(exc).__name__}）")
-        result = cache[key]
-        if isinstance(result, Skip):
-            raise Skip(str(result))
-        if not result:
-            raise Skip(f"Bangumi 未返回有效的{'章节列表' if subject else '所属条目'}（ID {key}）")
-        if subject and episode not in result:
-            raise Skip(f"条目 {subject} 的章节列表中未找到章节 {episode}")
-        return subject or result
+                raise Skip(f"章节 {episode} 查询失败（{type(exc).__name__}）") from exc
+            if not subject:
+                raise Skip(f"Bangumi 未返回章节 {episode} 的有效所属条目")
+            self.episodes[episode] = subject
+        return self.episodes[episode]
 
 
 def fill(path, catalog, lookup):
@@ -266,8 +236,8 @@ def fill(path, catalog, lookup):
         if not episode:
             raise Skip("数据库和分集 NFO 均缺少有效章节 ID")
         if not (positive_id(db_subject) and positive_id(db_episode)):
-            subject = unique_id("季文件与分集或数据库条目 ID", season_subject(path), subject)
-            subject = lookup.verify(subject, episode)
+            # 同一季可包含多个条目，按章节反查，保留分集自身的冲突检查。
+            subject = unique_id("章节归属与分集或数据库条目 ID", lookup.subject_for(episode), subject)
     else:
         subject, episode = legacy, 0
         if not subject:
