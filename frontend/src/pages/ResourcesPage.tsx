@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { listBangumiResources, type BangumiResource } from '@/api/resourcesApi';
 import { DialogRoot, DialogContent, DialogHeader, DialogTitle, DialogBody } from '@/components/ui/dialog';
 import PosterCard from '@/components/shared/PosterCard';
@@ -12,6 +12,7 @@ function torrentTags(torrent: BangumiResource['torrents'][number]): string[] {
 
 export default function ResourcesPage() {
   const navigate = useNavigate();
+  const pendingResourceId = useRef<number | null>(null);
   const [items, setItems] = useState<BangumiResource[]>([]);
   const [selected, setSelected] = useState<BangumiResource | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,7 +80,17 @@ export default function ResourcesPage() {
           );
         })}
       </div>
-      <DialogRoot open={selected !== null} onOpenChange={(open) => { if (!open) setSelected(null); }}>
+      <DialogRoot
+        open={selected !== null}
+        onOpenChange={(open) => { if (!open) setSelected(null); }}
+        onOpenChangeComplete={(open) => {
+          // 等弹窗关闭后再切换路由，避免页面缓存暂停退出动画，留下透明遮罩。
+          const resourceId = pendingResourceId.current;
+          if (open || resourceId === null) return;
+          pendingResourceId.current = null;
+          navigate('/torrent', { state: { resourceId } });
+        }}
+      >
         <DialogContent>
           <DialogHeader><DialogTitle>{selected?.name}</DialogTitle></DialogHeader>
           <DialogBody>
@@ -94,8 +105,8 @@ export default function ResourcesPage() {
                       {torrent.published_at && <p className="mt-1 text-xs text-muted-foreground">发布时间：{torrent.published_at}</p>}
                     </div>
                     <Button type="button" variant="outline" size="sm" onClick={() => {
+                      pendingResourceId.current = torrent.resource_id;
                       setSelected(null);
-                      navigate('/torrent', { state: { resourceId: torrent.resource_id } });
                     }}>
                       转到下载页面
                     </Button>
