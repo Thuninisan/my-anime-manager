@@ -150,7 +150,7 @@ async def get_relations(subject_id: int) -> list[dict]:
 
 
 
-async def get_episodes(subject_id: int, ep_type: int | None = 0) -> list[dict]:
+async def get_episodes(subject_id: int, ep_type: int | None = 0, *, strict: bool = False) -> list[dict]:
     """Get episodes for a subject (paginated).
 
     Args:
@@ -178,6 +178,8 @@ async def get_episodes(subject_id: int, ep_type: int | None = 0) -> list[dict]:
             "/v0/episodes",
             params=params,
         )
+        if strict:
+            res.raise_for_status()
         data = res.json()
         eps = data.get("data", [])
         all_eps.extend(eps)
@@ -191,3 +193,13 @@ async def get_episodes(subject_id: int, ep_type: int | None = 0) -> list[dict]:
     # Sort: prefer sort field, ep field as fallback
     all_eps.sort(key=lambda e: (e.get("sort") or e.get("ep") or 0))
     return all_eps
+
+
+async def get_episode_subject(episode_id: int) -> int:
+    """通过章节详情反查所属条目，拒绝不匹配的响应。"""
+    res = await _retry(_get, f"/v0/episodes/{episode_id}")
+    res.raise_for_status()
+    data = res.json()
+    if not isinstance(data, dict) or data.get("id") != episode_id:
+        raise ValueError("章节详情与请求不匹配")
+    return data["subject_id"]

@@ -5,14 +5,18 @@ import json
 import logging
 import os
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+import httpx
+from anyio import from_thread
 from sqlalchemy import select
 
 from ... import config
+from ...clients import bangumi
 from ...db.models import DownloadEpisode, TorrentCard
 from ...db.watch import db
 from ..metadata.nfo.nfo_xml import _write_nfo, mam_ids
@@ -183,25 +187,91 @@ def correct(path, version, subject, episode):
         save(path, patch_ids(xml, mam_ids(subject, episode), replace=True), version)
 
 
-def fill(path, catalog):
+class Skip(Exception):
+    """无法安全补写，保留原文件。"""
+
+
+def unique_id(label, *values):
+    ids = {positive_id(value) for value in values} - {0}
+    if len(ids) > 1:
+        raise Skip(f"{label}冲突，候选值 {sorted(ids)}")
+    return next(iter(ids), 0)
+
+
+def season_subject(path):
+    season = path.with_name("season.nfo")
+    if not season.exists():
+        return 0
+    try:
+        info, _, root, _ = read(season)
+    except ERRORS as exc:
+        raise Skip(f"无法读取 season.nfo（{exc}）") from exc
+    if root.tag != "season":
+        raise Skip("season.nfo 根标签不是 season")
+    return unique_id("季文件中的条目 ID", info["ids"][0], *(node.text for node in root.findall("bangumiid")))
+
+
+class EpisodeLookup:
+    """同步路由在工作线程扫描文件，网络请求回到应用事件循环。"""
+
+    def __init__(self):
+        self.subjects = {}
+        self.episodes = {}
+
+    def verify(self, subject, episode):
+        cache = self.subjects if subject else self.episodes
+        key = subject or episode
+        if key not in cache:
+            try:
+                if subject:
+                    rows = from_thread.run(
+                        partial(bangumi.get_episodes, subject, None, strict=True)
+                    )
+                    cache[key] = {
+                        positive_id(row["id"]) for row in rows
+                        if positive_id(row.get("subject_id", subject)) == subject
+                    } - {0}
+                else:
+                    cache[key] = positive_id(from_thread.run(bangumi.get_episode_subject, episode))
+            except httpx.HTTPStatusError as exc:
+                cache[key] = Skip(f"Bangumi 查询失败（ID {key}，HTTP {exc.response.status_code}）")
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                cache[key] = Skip(f"Bangumi 查询失败（ID {key}，{type(exc).__name__}）")
+        result = cache[key]
+        if isinstance(result, Skip):
+            raise Skip(str(result))
+        if not result:
+            raise Skip(f"Bangumi 未返回有效的{'章节列表' if subject else '所属条目'}（ID {key}）")
+        if subject and episode not in result:
+            raise Skip(f"条目 {subject} 的章节列表中未找到章节 {episode}")
+        return subject or result
+
+
+def fill(path, catalog, lookup):
     info, xml, root, tags = read(path)
     count = 2 if info["episode"] else 1
     if all(info["ids"][:count]):
         return "complete"
-    legacy = positive_id(root.findtext("bangumiid"))
+    for i in range(count):
+        if KEYS[i] in tags and not info["ids"][i]:
+            raise Skip(f"已有 {KEYS[i]} 无效，请手动修正")
+    legacy = unique_id("旧版 bangumiid", *(node.text for node in root.findall("bangumiid")))
     if info["episode"]:
         candidates = catalog.get(path, set())
-        if len(candidates) != 1:
-            return "skipped"
-        subject, episode = next(iter(candidates))
-        if legacy and legacy != episode:
-            return "skipped"
+        if len(candidates) > 1:
+            raise Skip(f"数据库中存在 {len(candidates)} 组不同的章节映射")
+        db_subject, db_episode = next(iter(candidates), (0, 0))
+        subject = unique_id("数据库与分集条目 ID", db_subject, info["ids"][0])
+        episode = unique_id("数据库、旧版或已有章节 ID", db_episode, legacy, info["ids"][1])
+        if not episode:
+            raise Skip("数据库和分集 NFO 均缺少有效章节 ID")
+        if not (positive_id(db_subject) and positive_id(db_episode)):
+            subject = unique_id("季文件与分集或数据库条目 ID", season_subject(path), subject)
+            subject = lookup.verify(subject, episode)
     else:
         subject, episode = legacy, 0
-    values = (subject, episode)
-    for i in range(count):
-        if not positive_id(values[i]) or (KEYS[i] in tags and info["ids"][i] != values[i]):
-            return "skipped"
+        if not subject:
+            raise Skip("季或电影 NFO 缺少有效的旧版 bangumiid")
     extra = mam_ids(subject if KEYS[0] not in tags else None,
                     episode if KEYS[1] not in tags else None)
     save(path, patch_ids(xml, extra), info["version"])
@@ -214,12 +284,13 @@ def backfill():
         for video, ids in Catalog().files.items():
             catalog[Path(video).with_suffix(".nfo")].update(ids)
         result = dict(updated=0, complete=0, skipped=0, failed=0)
+        lookup = EpisodeLookup()
         for path in files():
             try:
-                status = fill(path, catalog)
-                if status == "skipped":
-                    log.info("NFO 缺少唯一映射或标识冲突，跳过 %s", path)
-                result[status] += 1
+                result[fill(path, catalog, lookup)] += 1
+            except Skip as exc:
+                log.info("跳过 NFO %s，原因：%s", path, exc)
+                result["skipped"] += 1
             except ERRORS:
                 log.exception("补写 NFO 失败 %s", path)
                 result["failed"] += 1
