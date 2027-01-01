@@ -8,6 +8,7 @@ import tempfile
 from xml.etree import ElementTree
 from pathlib import Path
 from ....domain.episode import ResolvedEpisode
+from ....domain.library import decode_episode_ids, encode_episode_ids
 
 logger = logging.getLogger(__name__)
 
@@ -88,10 +89,15 @@ def _sanitize_filename(name: str | None) -> str:
 
 def mam_ids(subject, episode=None):
     """仅输出有效的自定义标识，保留旧版 bangumiid。"""
+    if isinstance(episode, list):
+        episode = encode_episode_ids(episode)
+    if isinstance(episode, str) and episode.startswith("m"):
+        decode_episode_ids(episode)
     return "".join(
         f'  <uniqueid type="MamBangumi{key}">{value}</uniqueid>\n'
         for key, value in (("Subject", subject), ("Episode", episode))
-        if value and str(value).isascii() and str(value).isdecimal() and int(value) > 0
+        if value and ((key == "Episode" and str(value).startswith("m")) or
+                      str(value).isascii() and str(value).isdecimal() and int(value) > 0)
     )
 
 
@@ -105,6 +111,7 @@ def generate_episode_nfo(
     file_stem: str = "",
     overwrite: bool = False,
     preserve_file_stem: bool = False,
+    episode_ids: list[int] | None = None,
 ) -> str:
     """Serialize resolved episode metadata; no provider queries or fallback."""
     metadata = episode["metadata"]
@@ -162,7 +169,7 @@ def generate_episode_nfo(
   <episode>{episode_number}</episode>
   <year>{year}</year>
   <bangumiid>{bangumi_ep_id if bangumi_ep_id is not None else ''}</bangumiid>
-{mam_ids(episode["mapping"]["bangumi"]["subject_id"], bangumi_ep_id)}  <plot>{_escape_xml(plot)}</plot>
+{mam_ids(episode["mapping"]["bangumi"]["subject_id"], episode_ids or bangumi_ep_id)}  <plot>{_escape_xml(plot)}</plot>
   <aired>{air_date or ''}</aired>
   <premiered>{air_date or ''}</premiered>
   <runtime>{runtime_text}</runtime>
@@ -277,35 +284,25 @@ def generate_movie_nfo(
     bangumi_id: int = 0,
     output_dir: str = ".",
     bangumi_episode_id: int = 0,
+    *, title: str = "", plot: str = "", overwrite: bool = False,
 ) -> str:
-    """Generate a minimal movie.nfo file with TMDB and Bangumi IDs.
-
-    For ktnbytes movie torrents — only the essential IDs are written
-    so Jellyfin can identify the movie.  Full metadata (plot, cast,
-    images) can be added later.
-
-    Args:
-        tmdb_id: TMDB movie ID.
-        bangumi_id: Bangumi subject ID (0 if unavailable).
-        output_dir: Output directory (the movie folder).
-
-    Returns:
-        Path to the generated NFO file.
-    """
+    """电影 NFO 始终保留 Bangumi 章节，只输出真实的 TMDB 电影 ID。"""
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
     file_path = output_path / "movie.nfo"
 
     # Skip if already exists
-    if file_path.exists():
+    if file_path.exists() and not overwrite:
         logger.info("NFO skipped: existing file path=%s resolved=%s", file_path.absolute(), file_path.resolve())
         return str(file_path)
 
-    tmdb_tag = f"  <tmdbid>{tmdb_id}</tmdbid>"
+    tmdb_tag = f"  <tmdbid>{tmdb_id}</tmdbid>" if tmdb_id else ""
     bangumi_tag = f"  <bangumiid>{bangumi_id}</bangumiid>" if bangumi_id else ""
 
     xml = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <movie>
+  <title>{_escape_xml(title or output_path.name)}</title>
+  <plot>{_escape_xml(plot)}</plot>
 {tmdb_tag}
 {bangumi_tag + chr(10) if bangumi_tag else ""}{mam_ids(bangumi_id, bangumi_episode_id)}</movie>
 """

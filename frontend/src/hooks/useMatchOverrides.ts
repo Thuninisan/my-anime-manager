@@ -362,8 +362,9 @@ export function useMatchOverrides(
       const anchor = mapping[source];
       const anchorSeasons = source === 'tmdb' ? episodeData.tmdb[String(anchor.series_id)] : episodeData.tvdb[String(anchor.series_id)]?.seasons;
       const anchorExists = anchorSeasons?.[String(anchor.season_number)]?.episodes.some(ep => ep.episode_number === anchor.episode_number);
-      const matched = valid && (r.media_type === 'movie' ? !!(effectiveBgmId && r.tmdb_movie_id && (!eps.length || ovEp))
-        : !!(ovEp && anchorExists)) && ov.manualMatched !== false;
+      const bangumiOnly = !mapping.tmdb.series_id && !mapping.tvdb.series_id && ov.bgmEpId != null;
+      const matched = valid && !!ovEp && (anchorExists || bangumiOnly ||
+        (r.media_type === 'movie' && !!r.tmdb_movie_id)) && ov.manualMatched !== false;
       return {
         ...r,
         match_status: r.match_status ? { ...r.match_status,

@@ -311,7 +311,7 @@ function computeIndexedMatches(data: TorrentPreviewResponse, index: 'tmdb' | 'tv
         file_name: pf.file_name, torrent_path: pf.torrent_path, show_name: pf.show_name,
         bgm_entry: entry.candidates.bangumi[0]?.title || entry.bangumi_display_name || '-', bgm_ep_name: entry.candidates.bangumi[0]?.title || entry.bangumi_display_name || '-',
         bgm_ep_name_cn: '', tmdb_ep_name: entry.candidates.tmdb[0]?.title || entry.display_name || '-',
-        tmdb_movie_id: recommendedId(entry, 'tmdb') ?? undefined, matched: !!(recommendedId(entry, 'tmdb') && sid && (!episodes.length || episode)), media_type: 'movie' };
+        tmdb_movie_id: recommendedId(entry, 'tmdb') ?? undefined, matched: !!(recommendedId(entry, 'tmdb') && sid && episode), media_type: 'movie' };
     }
     const tmdbEpisodes = Object.values(catalog.tmdb || {}).flatMap(seasons =>
       Object.values(seasons).flatMap(season => season.episodes || []));

@@ -159,6 +159,9 @@ async def submit_download(body: dict) -> dict:
     download_path = config.TORRENT_DOWNLOAD_PATH  # qBittorrent 下载暂存目录
     hardlink_root = (config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH) if replace_bangumi_id is not None else config.TORRENT_HARDLINK_PATH
 
+    from ..media.library import prepare_library
+    prepare_library(files + uploaded_subtitles, preview_snapshot, hardlink_root, replace_bangumi_id)
+
     # ── Read the full file list from the torrent ──
     try:
         full_file_list = read_torrent_file_list(torrent_path)
@@ -225,9 +228,7 @@ async def submit_download(body: dict) -> dict:
     series_name = derive_series_name(preview_snapshot, files)
 
     # ── Generate NFO + images BEFORE resuming (if metadata provided) ──
-    # pre_generate_nfo also detects movies — is_movie drives the monitor's
-    # hardlink root for the flat movie layout.
-    is_movie, nfo_generated, movie_meta = await pre_generate_nfo(
+    nfo_generated = await pre_generate_nfo(
         preview_snapshot, files, torrent_name, hardlink_root, series_name,
     )
 
@@ -235,10 +236,9 @@ async def submit_download(body: dict) -> dict:
         "torrent_name": torrent_name,
         "files": files,
         "uploaded_subtitles": uploaded_subtitles,
-        "hardlink_root": config.MOVIE_HARDLINK_PATH if is_movie else hardlink_root,
+        "hardlink_root": hardlink_root,
         "series_name": series_name,
         "skip_nfo": nfo_generated,
-        "movie_meta": movie_meta,
         "replace_bangumi_id": replace_bangumi_id,
         "replaced_history": episodes if replace_bangumi_id is not None else None,
     }
@@ -262,7 +262,7 @@ async def submit_download(body: dict) -> dict:
     except Exception as e:
         logger.exception("保存 Torrent 记录失败: %s", info_hash)
         raise HTTPException(500, f"种子已开始下载，但保存记录失败: {e}")
-    recovery.start_monitor(record, context)
+    recovery.start_monitor(record, resumed=False)
 
     # Clean up the temp torrent file (already added to qBittorrent)
     if resource_id is None:

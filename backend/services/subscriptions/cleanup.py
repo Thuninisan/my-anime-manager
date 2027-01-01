@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from ..media.library import is_movie_path
 from ... import config
 from ...clients import qbittorrent as qb
 from ...db.connection import new_session
@@ -129,6 +130,9 @@ async def plan(bangumi_id, snapshot, *, retained_episodes=None, include_series_m
             media = safe_path(row["download_path"])
             files.update(sidecars(media))
             if not include_series_metadata:
+                continue
+            if is_movie_path(media):
+                # 电影可能包含分别下载的附加内容，保留共享图片与元数据。
                 continue
             season, show = media.parent, media.parent.parent
             for folder, names in ((season, {"season.nfo"}), (show, {"tvshow.nfo"})):

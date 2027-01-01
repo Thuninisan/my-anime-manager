@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { field, panel, report, watch } from '@/api/watch';
 import { Button } from '@/components/ui/button';
 
-type Entry = { path: string; version: string; ids: number[]; episode: boolean; movie: boolean };
+type Entry = { path: string; version: string; ids: (number | string)[]; episode: boolean; movie: boolean };
 type Summary = { updated: number; complete: number; skipped: number; failed: number; issues: { path: string; reason: string }[] };
 
 export function NfoPanel({ initial }: { initial: string }) {
@@ -36,11 +36,11 @@ export function NfoPanel({ initial }: { initial: string }) {
 
   async function edit(row: Entry) {
     const count = row.episode || row.movie ? 2 : 1;
-    const raw = prompt(row.path + '\n输入 Bangumi ' + (row.movie ? '条目 ID/章节 ID，确无章节时可只填条目 ID' : row.episode ? '条目 ID/章节 ID' : '条目 ID'),
+    const raw = prompt(row.path + '\n多章节示例 123456/m111111+111112\n输入 Bangumi ' + (row.movie ? '条目 ID/章节 ID，确无章节时可只填条目 ID' : row.episode ? '条目 ID/章节 ID' : '条目 ID'),
       row.ids.slice(0, count).map(id => id || '').join('/'));
     if (raw === null) return;
     const ids = raw.split('/').map(x => x.trim());
-    if ((ids.length !== count && !(row.movie && ids.length === 1 && !row.ids[1])) || ids.some(x => !/^[1-9]\d*$/.test(x) || !Number.isSafeInteger(Number(x)))) {
+    if ((ids.length !== count && !(row.movie && ids.length === 1 && !row.ids[1])) || ids.flatMap((x, i) => i === 1 && /^m[0-9]+(?:\+[0-9]+)+$/.test(x) ? x.slice(1).split("+") : [x]).some(x => !/^[1-9]\d*$/.test(x) || !Number.isSafeInteger(Number(x)))) {
       toast.error('请输入有效的正整数 ID');
       return;
     }
@@ -48,7 +48,7 @@ export function NfoPanel({ initial }: { initial: string }) {
     setBusy(true);
     try {
       await watch('nfo/correct', 'POST', {
-        path: row.path, version: row.version, subject: Number(ids[0]), episode: Number(ids[1] ?? 0),
+        path: row.path, version: row.version, subject: Number(ids[0]), episode: ids[1] ?? 0,
       });
       toast.success('已写入，请在 Jellyfin 刷新该项目的元数据');
       await search(offset);

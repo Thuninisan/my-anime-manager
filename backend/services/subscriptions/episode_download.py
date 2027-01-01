@@ -102,11 +102,6 @@ async def download_item(item: dict, bangumi_id: int, source: str, sub: dict, met
             logger.error(f"         ❌ 丰富化失败，将在下次轮询重试")
             return False
 
-    from ...domain.resource_adapters import subscription_identity
-    identity = subscription_identity(sub, bangumi_id)
-    tmdb_id = identity["tmdb_series_id"] or 0
-    tvdb_id = identity["tvdb_series_id"] or 0
-
     # ── Match RSS episode to Bangumi sort ──────────────────────────
     # sort is assigned by selection.fetch_passed_items via rss_ep + rss_offset.
     sort = item.get("sort")
@@ -115,13 +110,6 @@ async def download_item(item: dict, bangumi_id: int, source: str, sub: dict, met
         return False
     if sort != rss_ep_num:
         logger.debug(f"         📐 rss_ep={rss_ep_num} → sort={sort}")
-
-    # ⛔ Guard: need at least one metadata source
-    if not tmdb_id and not tvdb_id:
-        logger.warning("跳过下载: bangumi_id=%s episode=%s 缺少 TMDB/TVDB ID", bangumi_id, rss_ep_num)
-        logger.debug(f"         💡 请在订阅卡片中手动设置 TMDB 或 TVDB ID")
-        increment_fail_count(bangumi_id, sort)
-        return False
 
     bgm_sortrange = sub.get("bgm", {}).get("sortrange", [0, 0])
     if bgm_sortrange[0] > 0 and (sort < bgm_sortrange[0] or sort > bgm_sortrange[1]):
@@ -212,10 +200,15 @@ def subscription_lock(bangumi_id: int):
 
 
 async def _generate_nfo(bangumi_id, sort, target, mapping, series_name, overwrite,
-                        metadata_ctx, path_template):
+                        metadata_ctx, path_template, plan):
     """后台元数据生成失败仅记录日志，不影响下载提交。"""
     try:
         async with write_lock:
+            if plan:
+                from ..media.library import movie_images, write_plan
+                write_plan(plan, overwrite=overwrite)
+                await movie_images(plan, set())
+                return
             summary = await batch_nfo_generator(
                 target.save_path,
                 [{"episode_mapping": mapping, "download_path": target.media_path}],
@@ -249,8 +242,6 @@ async def submit_episode(
         from ...domain.resource_adapters import subscription_identity
         from ...domain.rss_episode import rss_episode_ref
         identity = subscription_identity(sub, bangumi_id)
-        if not identity["tmdb_series_id"] and not identity["tvdb_series_id"]:
-            raise HTTPException(400, "订阅未关联 TMDB 或 TVDB ID，无法生成 NFO")
         files = read_torrent_file_list(torrent_path)
         videos = [f for f in files if Path(f["name"]).suffix.lower() in VIDEO_EXTENSIONS]
         if len(videos) != 1:
@@ -273,33 +264,55 @@ async def submit_episode(
             if not replace_existing:
                 return None
         metadata_ctx = metadata_ctx or MetadataContext()
+        subject = await metadata_ctx.get_bgm_subject(bangumi_id)
+        if subject.get("platform") in ("剧场版", "劇場版") and bangumi_id not in metadata_ctx.rss_episode_catalogs:
+            from ...clients import bangumi
+            metadata_ctx.bgm_episodes[bangumi_id] = await bangumi.get_episodes(bangumi_id, ep_type=0, strict=True)
         mapping = await subscription_episode_mapping(
             rss_ref if rss_ref is not None else rss_episode_ref({}, ""),
             sub, bangumi_id, metadata_ctx, sort=sort, overrides=old.get("mapping"),
         )
         template = config.RSS_PATH_TEMPLATE
         rss_base = config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH
-        path_sub = {
-            **sub,
-            "tmdb": {**sub.get("tmdb", {}), "season": mapping["tmdb"]["season_number"]},
-            "tvdb": {**sub.get("tvdb", {}), "season": mapping["tvdb"]["season_number"]},
-        }
-        tmdb_title = ""
-        if "{tmdb_title" in template and identity["tmdb_series_id"]:
-            detail = await metadata_ctx.get_tmdb_detail(identity["tmdb_series_id"], "zh-CN")
-            tmdb_title = detail.get("name", "")
-        relative = format_download_path(
-            template, path_sub, sort=sort,
-            bangumi_ep=mapping["bangumi"]["episode_number"],
-            tmdb_episode=mapping["tmdb"]["episode_number"],
-            tvdb_episode=mapping["tvdb"]["episode_number"],
-            tmdb_title=tmdb_title, ext=Path(videos[0]["name"]).suffix,
-        ).lstrip("/")
+        from ...domain.library import library_info
+        from ..media.library import library_plan
+        episodes = await metadata_ctx.get_bgm_episodes(bangumi_id)
+        info = library_info(subject, episodes)
+        plan = None
+        if info["library_type"] != "tv" or not (identity["tmdb_series_id"] or identity["tvdb_series_id"]):
+            directory = metadata_ctx.rss_episode_catalogs[bangumi_id]["bangumi"][str(bangumi_id)]
+            from ...domain.episode_metadata_adapters import provider_metadata_candidates
+            details = {f"bangumi:{ep['id']}": provider_metadata_candidates(bangumi=ep)["bangumi"]
+                       for ep in episodes if ep.get("id") == mapping["bangumi"]["episode_id"]}
+            plan = library_plan({
+                "episode_mapping": mapping, "episode_ids": [mapping["bangumi"]["episode_id"]],
+                "resource_identity": identity, "tmdb_show_name": sub.get("name", ""),
+            }, {**directory, **info, "name": subject.get("name_cn") or subject.get("name")}, details, rss_base)
+            if plan["library_type"] == "movie":
+                rss_base = config.MOVIE_HARDLINK_PATH
+            relative = str(Path(plan["folder"]).relative_to(rss_base) / (plan["stem"] + Path(videos[0]["name"]).suffix))
+        else:
+            path_sub = {
+                **sub,
+                "tmdb": {**sub.get("tmdb", {}), "season": mapping["tmdb"]["season_number"]},
+                "tvdb": {**sub.get("tvdb", {}), "season": mapping["tvdb"]["season_number"]},
+            }
+            tmdb_title = ""
+            if "{tmdb_title" in template and identity["tmdb_series_id"]:
+                detail = await metadata_ctx.get_tmdb_detail(identity["tmdb_series_id"], "zh-CN")
+                tmdb_title = detail.get("name", "")
+            relative = format_download_path(
+                template, path_sub, sort=sort,
+                bangumi_ep=mapping["bangumi"]["episode_number"],
+                tmdb_episode=mapping["tmdb"]["episode_number"],
+                tvdb_episode=mapping["tvdb"]["episode_number"],
+                tmdb_title=tmdb_title, ext=Path(videos[0]["name"]).suffix,
+            ).lstrip("/")
         target = DownloadTarget(rss_base, relative)
         root = Path(rss_base).resolve()
         media = Path(target.media_path).resolve()
         if (".." in Path(relative).parts or "\\" in relative
-                or not media.is_relative_to(root) or len(media.relative_to(root).parts) < 3):
+                or not media.is_relative_to(root) or len(media.relative_to(root).parts) < (2 if plan else 3)):
             raise HTTPException(400, "输出模板必须包含作品目录、季目录和文件名，且不能超出下载目录")
         if replace_existing and old.get("info_hash"):
             qb = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
@@ -309,7 +322,7 @@ async def submit_episode(
         task = asyncio.create_task(_generate_nfo(
             bangumi_id, sort, target, mapping,
             sub.get("series_name") or sub.get("name", str(bangumi_id)),
-            replace_existing, metadata_ctx, template,
+            replace_existing, metadata_ctx, template, plan,
         ))
         _nfo_tasks.add(task)
         _subscription_nfo_tasks[task] = bangumi_id

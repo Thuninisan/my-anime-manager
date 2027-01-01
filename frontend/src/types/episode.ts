@@ -53,6 +53,9 @@ export interface BangumiCatalogEpisode extends BangumiEpisodeRef {
 }
 
 export interface BangumiCatalogEntry {
+  library_type?: string;
+  main_episode_count?: number;
+  platform?: string;
   name: string;
   episodes: BangumiCatalogEpisode[];
 }

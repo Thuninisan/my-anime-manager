@@ -360,8 +360,6 @@ async def _parallel_search(show_names: list[str], parsed_files: list[dict] | Non
             if bgm_rows:
                 return _discovered_source("bangumi", bgm_rows, keyword, media_type, source="existing_mapping")
             rows = await bangumi_service.search_bangumi(keyword)
-            if media_type == "movie":
-                rows = [row for row in rows if row.get("platform") != "TV"]
             rows = list({row["id"]: row for row in rows if row.get("id")}.values())
             return _discovered_source("bangumi", rows[:2 if media_type == "movie" else 5], keyword, media_type)
 
@@ -569,7 +567,8 @@ async def _fetch_provider_catalogs(search_results: dict, parsed_files: list[dict
             clean_eps.append(entry)
         clean_eps.sort(key=lambda x: x["sort"])
 
-        return str(bid), {"name": name, "episodes": clean_eps}
+        from ...domain.library import library_info
+        return str(bid), {"name": name, "episodes": clean_eps, "library": library_info(subject, raw_eps)}
 
     tvdb_data: dict = {}
     from ..metadata.providers.tvdb import fetch_tvdb_series_episodes

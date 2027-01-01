@@ -74,6 +74,7 @@ async def scan(server, b, mode):
         if not played and mode == "history":
             continue
         for target in targets or [None]:
+            reason = ""
             try:
                 action = (
                     await sync_target(b, ident, target, played, True)
@@ -157,7 +158,7 @@ async def execute(server, b, j):
     if j.kind not in ("PlaybackStop", "selected") and not b.policy["manual"]:
         return "skipped", "已关闭手动标记", {}
     item = await jelly(server, f"/Items/{j.item}", userId=b.jelly, fields="ProviderIds,Path")
-    if item.get("Type") not in ("Movie", "Episode"):
+    if item.get("Type") not in ("Movie", "Episode", "Video"):
         return "skipped", "非视频", {}
     ancestors = await jelly(server, f"/Items/{j.item}/Ancestors", userId=b.jelly)
     if not any(guid(a["Id"]) in b.policy["libraries"] for a in ancestors):
@@ -199,9 +200,22 @@ async def execute(server, b, j):
         ):
             return "skipped", "远端状态已变化，请重新预览", {}
     results = []
+    # 同一事件重试时跳过已完成章节，映射或播放状态变化则重新核对。
+    done = j.data.get("completed", {}) if (
+        j.data.get("fingerprint") == fingerprint and j.data.get("played") == played
+    ) else {}
+    j.data.update(fingerprint=fingerprint, played=played, completed=done)
+    data["completed"] = done
     try:
         for target in targets:
-            results.append(await sync_target(b, j.item, target, played))
+            key = str(target[1])
+            if key not in done:
+                try:
+                    done[key] = await sync_target(b, j.item, target, played)
+                except Remote as exc:
+                    log.warning("同步章节失败 job=%s target=%s 原因=%s", j.id, target, exc.detail)
+                    raise
+            results.append(done[key])
     except Ambiguous as exc:
         return "pending", str(exc) or "章节不属于该条目或不存在", data
     return (

@@ -63,6 +63,9 @@ export default function TorrentPreview({
   // ── State lifted from MatchTable (for download button) ──
   const [associations, setAssociations] = useState<SubtitleAssociations>({});
   const [subtitleFilter, setSubtitleFilter] = useState<SubtitleFilter>('all');
+  const [merged, setMerged] = useState<Record<string, number[]>>({});
+  const mergeKey = (row: MatchRow) => JSON.stringify([searchResult.preview_id, row.torrent_path,
+    row.mapping.bangumi.subject_id, row.mapping.bangumi.episode_id]);
   const [effectiveRows, setEffectiveRows] = useState<MatchRow[]>([]);
   const [uploadedSubtitles, setUploadedSubtitles] = useState<
     { originalFilename: string; storedFilename: string }[]
@@ -96,9 +99,13 @@ export default function TorrentPreview({
       const files: DownloadFileEntry[] = [];
       const matchedRows = effectiveRows.filter((r) => r.matched);
       const pending = matchedRows.find(row => !row.mapping.bangumi.subject_id ||
-        (row.media_type !== 'movie' && !row.mapping.bangumi.episode_id));
+        !row.mapping.bangumi.episode_id);
       if (pending) throw new Error(`${pending.file_name}: 请先选择对应的 Bangumi 剧集`);
 
+      const chapters = (row: MatchRow) => {
+        const extra = merged[mergeKey(row)];
+        return extra?.length ? { episode_ids: [row.mapping.bangumi.episode_id!, ...extra] } : {};
+      };
       const subtitleSuffix = (row: MatchRow, id: string) => {
         const selected = associations[row.torrent_path]?.selected || [];
         return subtitleDestinationSuffix(selected.find(s => s.id === id)!, selected);
@@ -110,10 +117,10 @@ export default function TorrentPreview({
         return file.file_id;
       };
       for (const row of matchedRows) {
-        files.push({ file_id: requiredFileId(row.torrent_path), mapping: submissionEpisodeMapping(row.mapping), ...(row.tmdb_movie_id ? { tmdb_movie_id: row.tmdb_movie_id } : {}) });
+        files.push({ file_id: requiredFileId(row.torrent_path), ...chapters(row), mapping: submissionEpisodeMapping(row.mapping), ...(row.tmdb_movie_id ? { tmdb_movie_id: row.tmdb_movie_id } : {}) });
         for (const sub of associations[row.torrent_path]?.selected || []) {
           if (sub.source !== 'torrent') continue;
-          files.push({ file_id: requiredFileId(sub.path), mapping: submissionEpisodeMapping(row.mapping), ...(row.tmdb_movie_id ? { tmdb_movie_id: row.tmdb_movie_id } : {}), subtitle_suffix: subtitleSuffix(row, sub.id) });
+          files.push({ file_id: requiredFileId(sub.path), ...chapters(row), mapping: submissionEpisodeMapping(row.mapping), ...(row.tmdb_movie_id ? { tmdb_movie_id: row.tmdb_movie_id } : {}), subtitle_suffix: subtitleSuffix(row, sub.id) });
         }
       }
 
@@ -128,7 +135,7 @@ export default function TorrentPreview({
             file_id: requiredFileId(matchingRow.torrent_path),
             stored_filename: usub.storedFilename,
             original_filename: usub.originalFilename,
-            mapping: submissionEpisodeMapping(matchingRow.mapping), ...(matchingRow.tmdb_movie_id ? { tmdb_movie_id: matchingRow.tmdb_movie_id } : {}),
+            ...chapters(matchingRow), mapping: submissionEpisodeMapping(matchingRow.mapping), ...(matchingRow.tmdb_movie_id ? { tmdb_movie_id: matchingRow.tmdb_movie_id } : {}),
           });
         }
       }
@@ -150,7 +157,7 @@ export default function TorrentPreview({
     } finally {
       setDownloading(false);
     }
-  }, [effectiveRows, associations, uploadedSubtitles, searchResult, replaceBangumiId, onTorrentAdded, indexLoading]);
+  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, replaceBangumiId, onTorrentAdded, indexLoading]);
 
   const torrentName: string = searchResult?.torrent_name || 'Torrent Preview';
   const success = downloadResult && !downloading;
@@ -256,6 +263,41 @@ export default function TorrentPreview({
         </div>
 
         {/* ── Match tables ── */}
+        {effectiveRows.some(row => row.matched) && (
+          <details className="mb-4 rounded-xl border p-4 text-sm">
+            <summary className="cursor-pointer font-medium">入库位置与合并章节 · {Array.from(new Set(effectiveRows.filter(row => row.matched).map(row => {
+              const kind = searchResult.episode_catalog.bangumi[String(row.mapping.bangumi.subject_id)]?.library_type;
+              return kind === 'movie' ? '电影库' : kind === 'tv' ? '番剧库' : '待确认';
+            }))).join(' / ')}</summary>
+            {effectiveRows.filter(row => row.matched).map(row => {
+              const entry = searchResult.episode_catalog.bangumi[String(row.mapping.bangumi.subject_id)];
+              const first = entry?.episodes.find(ep => ep.episode_id === row.mapping.bangumi.episode_id);
+              const key = mergeKey(row);
+              const extra = merged[key] ?? [];
+              const choices = entry?.episodes.filter(ep => ep.episode_type === first?.episode_type && ep !== first) ?? [];
+              return <div key={key} className="mt-3 border-t pt-3">
+                <div className="break-all">{row.file_name}</div>
+                <div className="text-muted-foreground">{entry?.platform || '未知'} · 正剧 {entry?.main_episode_count ?? '?'} 集 · {
+                  entry?.library_type === 'movie' ? first?.episode_type === 1 ? '电影库 / extras' : '电影库'
+                    : entry?.library_type === 'tv' ? '番剧库' : '无法确定入库位置，请检查条目并刷新预览'}</div>
+                {first && choices.length > 0 && <details className="mt-1">
+                  <summary className="cursor-pointer text-primary">合并视频 · 当前章节 {first.episode_id}{extra.map(id => ' + ' + id).join('')}</summary>
+                  <p className="my-2">仅当此文件包含多集时，按播放顺序勾选其余章节。</p>
+                  <div className="max-h-44 overflow-y-auto">{choices.map(ep => {
+                    const id = ep.episode_id!;
+                    return <label key={id} className="flex items-center gap-2 py-1">
+                      <input type="checkbox" checked={extra.includes(id)} onChange={() => setMerged(prev => ({
+                        ...prev, [key]: extra.includes(id) ? extra.filter(n => n !== id) : [...extra, id],
+                      }))} />
+                      {ep.episode_type === 1 ? 'SP' : 'E'}{ep.episode_absolute} · {ep.name_cn || ep.name || id}
+                    </label>;
+                  })}</div>
+                </details>}
+              </div>;
+            })}
+          </details>
+        )}
+
         <MatchTable
           key={searchResult.preview_id}
           data={searchResult}

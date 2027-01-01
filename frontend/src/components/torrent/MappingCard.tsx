@@ -203,7 +203,7 @@ export default function MappingCard({
           )}
         </div>
         {isMovie && !currentEps.length ? (
-          <span className="text-xs text-slate-500">暂无章节，仅写入条目 ID</span>
+          <span className="text-xs text-slate-500">缺少章节，请检查条目并刷新预览</span>
         ) : (
           <div className="flex items-center gap-2">
             <span className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">Bangumi 章节</span>

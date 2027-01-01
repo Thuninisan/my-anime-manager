@@ -19,31 +19,22 @@ from ...logging.logging_config import operation_context
 from . import replacement as bd_replacement
 from ..workflows.execution import execution
 from ..media import fonts as fontinass
-from .monitor import monitor_download, monitor_processing
+from .monitor import monitor_processing
 
 logger = logging.getLogger(__name__)
 _download_tasks: dict[str, asyncio.Task] = {}
 
 
-async def _run_work(record: dict, context: dict | None, job: recovery_store.RecoveryJob) -> None:
+async def _run_work(record: dict, job: recovery_store.RecoveryJob) -> None:
     """Advance an owned Torrent checkpoint through its existing processing stages."""
     info_hash = record["info_hash"]
     processing = job.checkpoint["processing"]
     if job.stage in {"wait_download", "organize_files"}:
         job.save(stage="organize_files")
-        if context is None:
-            linked = await monitor_processing(info_hash, record["torrent_name"], processing)
-        else:
-            linked = await monitor_download(
-                info_hash=info_hash,
-                torrent_name=context["torrent_name"],
-                files=context["files"],
-                uploaded_subtitles=context["uploaded_subtitles"],
-                hardlink_root=context["hardlink_root"],
-                series_name=context["series_name"],
-                skip_nfo=context["skip_nfo"],
-                movie_meta=context["movie_meta"],
-            )
+        linked = await monitor_processing(info_hash, record["torrent_name"], processing)
+        if linked:
+            from .metadata import retry_metadata
+            await retry_metadata(processing, linked)
         required = sum(f["action"] == "hardlink" for f in processing["files"])
         success = linked is not None and len(linked) == required
         if success and processing.get("replace_bangumi_id") is not None:
@@ -74,7 +65,7 @@ async def _run_work(record: dict, context: dict | None, job: recovery_store.Reco
     torrent_store.finish_torrent(info_hash, job.checkpoint["media_status"], job=job)
 
 
-def start_monitor(record: dict, context: dict | None = None) -> None:
+def start_monitor(record: dict, *, resumed: bool = True) -> None:
     """Dispatch an owned workflow unless this hash already has an active task."""
     info_hash = record["info_hash"]
     existing = _download_tasks.get(info_hash)
@@ -89,9 +80,9 @@ def start_monitor(record: dict, context: dict | None = None) -> None:
                 return
             with operation_context(job.id):
                 logger.info("workflow.start torrent=%s stage=%s mode=%s", info_hash,
-                            job.stage, "recovery" if context is None else "normal")
+                            job.stage, "recovery" if resumed else "normal")
                 async with execution(job):
-                    await _run_work(record, context, job)
+                    await _run_work(record, job)
         except recovery_store.LostLease:
             logger.exception("Torrent 恢复任务失去执行租约: %s", info_hash)
         except asyncio.CancelledError:

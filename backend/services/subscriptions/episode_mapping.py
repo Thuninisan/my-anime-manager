@@ -23,6 +23,8 @@ async def subscription_episode_mapping(ref: RssEpisodeRef, sub: dict, subject_id
             settings = sub.get(provider, {})
             series_id = identity[f"{provider}_series_id"]
             season = settings.get("season")
+            if series_id is None:
+                continue
             if season is None:
                 season = sub.get("bgm", {}).get("season", 1)
             override = overrides or {}

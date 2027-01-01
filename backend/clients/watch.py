@@ -139,7 +139,7 @@ async def items(server, b):
                 userId=b.jelly,
                 parentId=library,
                 recursive=True,
-                includeItemTypes="Episode,Movie",
+                includeItemTypes="Episode,Movie,Video",
                 fields="ProviderIds,Path",
                 enableUserData=True,
                 startIndex=offset,

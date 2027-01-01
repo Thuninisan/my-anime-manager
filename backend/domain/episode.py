@@ -112,6 +112,11 @@ class BangumiCatalogEpisode(BangumiEpisodeRef):
 
 
 class BangumiCatalogEntry(TypedDict):
+    library_type: NotRequired[str]
+    platform: NotRequired[str]
+    main_episode_count: NotRequired[int]
+    summary: NotRequired[str]
+    premiered: NotRequired[str]
     name: str
     episodes: list[BangumiCatalogEpisode]
 

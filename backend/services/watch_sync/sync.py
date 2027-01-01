@@ -25,7 +25,7 @@ async def episode(b, sid, eid):
 async def complete(b, sid):
     subject = await bgm(b, f"/subjects/{sid}")
     count = subject.get("eps") or 0
-    if count <= 0 or (subject.get("total_episodes") or 0) > count:
+    if count <= 0:
         return False
     offset = 0
     while offset < count:

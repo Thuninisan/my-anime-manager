@@ -517,7 +517,7 @@ class Correction(BaseModel):
     path: str
     version: str
     subject: PositiveInt = Field(le=999999999999999999)
-    episode: int = Field(default=0, ge=0, le=999999999999999999)
+    episode: int | str = 0
 
 
 @router.get("/nfo", dependencies=[Depends(admin)])

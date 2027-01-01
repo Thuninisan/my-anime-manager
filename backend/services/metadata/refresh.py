@@ -123,7 +123,18 @@ async def _run(task, subscription, episodes, base, template):
                 files = []
                 warning = "" if record.get("download_path") else "使用当前模板推导路径"
                 try:
+                    from ..media.library import is_movie_path
+                    from ..subscriptions.episode_nfo import regen_episode_nfo
+                    media = record.get("download_path")
                     stored = record.get("mapping")
+                    movie = media and is_movie_path(Path(media))
+                    if movie or (media and stored and stored.get("bangumi_episode_id")
+                                 and not any(stored.get(f"{p}_series_id") for p in ("tmdb", "tvdb"))):
+                        await regen_episode_nfo(task["bangumi_id"], sort)
+                        files.append({"kind": "episode", "path": str(Path(media).with_name("movie.nfo") if movie else Path(media).with_suffix(".nfo")),
+                                      "status": "success", "message": "已刷新 NFO"})
+                        task["succeeded"] += 1
+                        continue
                     if not stored or not any(stored.get(f"{p}_series_id") for p in ("tmdb", "tvdb")):
                         task["skipped"] += 1
                         task["results"].append({"kind": "episode", "sort": sort, "status": "skipped",

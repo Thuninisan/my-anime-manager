@@ -41,7 +41,9 @@ export function normalizeEpisodeCatalog(value: unknown): EpisodeCatalog {
   }
   for (const [id, value] of Object.entries(object(raw.bangumi))) {
     const entry = object(value);
-    result.bangumi[id] = { name: str(entry.name), episodes: list(entry.episodes).flatMap(value => {
+    result.bangumi[id] = {
+      library_type: str(entry.library_type), platform: str(entry.platform),
+      main_episode_count: num(entry.main_episode_count) ?? undefined, name: str(entry.name), episodes: list(entry.episodes).flatMap(value => {
       const ep = object(value);
       const episodeId = num(ep.episode_id);
       if (episodeId == null) return [];

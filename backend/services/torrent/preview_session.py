@@ -16,6 +16,7 @@ from ...db import preview_sessions as repository
 from ...db.models import TorrentPreviewSession
 from ...domain.preview import PREVIEW_SCHEMA_VERSION, PreviewContextSnapshot, PreviewDownloadRequest
 from ...domain.episode import EpisodeMapping
+from ...domain.library import library_info
 from ...domain.episode_adapters import episode_catalog
 from ...domain.episode_metadata_adapters import provider_metadata_candidates
 from ...utils.paths import USER_DATA_DIR
@@ -332,17 +333,16 @@ def restore_download_request(body: dict) -> dict:
                     series = matching[0]
             if not series:
                 raise HTTPException(422, "invalid_resource_identity: select a series")
-            if source["type"] != "subtitle":
-                if mapping["bangumi"]["subject_id"] is None:
-                    raise HTTPException(422, "bangumi_subject_required")
-                if series.get("media_type") != "movie" and mapping["bangumi"]["episode_id"] is None:
-                    raise HTTPException(422, "bangumi_episode_required")
+            if mapping["bangumi"]["subject_id"] is None:
+                raise HTTPException(422, "bangumi_subject_required")
+            if mapping["bangumi"]["episode_id"] is None:
+                raise HTTPException(422, "bangumi_episode_required")
             validate_mapping(snapshot, mapping, series)
             selected_series = series
             from ...domain.resource import resource_identity
             movie_id = item.get("tmdb_movie_id")
             if series.get("media_type") == "movie":
-                if movie_id not in {c["provider_id"] for c in series["candidates"]["tmdb"] if c["media_type"] == "movie"}:
+                if movie_id is not None and movie_id not in {c["provider_id"] for c in series["candidates"]["tmdb"] if c["media_type"] == "movie"}:
                     raise HTTPException(422, "invalid_movie_candidate")
             elif movie_id is not None:
                 raise HTTPException(422, "invalid_movie_candidate")
@@ -350,26 +350,17 @@ def restore_download_request(body: dict) -> dict:
                 bangumi_subject_id=mapping["bangumi"]["subject_id"],
                 tmdb_series_id=mapping["tmdb"]["series_id"],
                 tvdb_series_id=mapping["tvdb"]["series_id"], tmdb_movie_id=movie_id) if series else None
-            if series.get("media_type") != "movie" and source["type"] != "subtitle" and not any(
+            has_series = file_identity["tmdb_series_id"] or file_identity["tvdb_series_id"]
+            if has_series and source["type"] != "subtitle" and not any(
                     mapping[p]["season_number"] is not None and mapping[p]["episode_number"] is not None
                     and int(mapping[p]["episode_number"]) == mapping[p]["episode_number"] for p in (snapshot["episode_match_source"],)):
                 raise HTTPException(422, "invalid_episode_mapping")
             movie_candidate = next((c for c in series.get("candidates", {}).get("tmdb", []) if c["provider_id"] == movie_id), {})
-            entry = {"identity_revision": None, "resource_identity": file_identity, "episode_mapping": mapping, "torrent_path": source["torrent_path"],
-                     "is_subtitle": source["type"] == "subtitle", "tmdb_show_name": movie_candidate.get("title") or next((c["title"] for c in series.get("candidates", {}).get("tmdb", []) if c["provider_id"] == mapping["tmdb"]["series_id"]), None) or selected_series.get("display_name", ""),
+            entry = {"episode_ids": item.get("episode_ids", [mapping["bangumi"]["episode_id"]]), "identity_revision": None, "resource_identity": file_identity, "episode_mapping": mapping, "torrent_path": source["torrent_path"],
+                     "is_subtitle": collection == "uploaded_subtitles" or source["type"] == "subtitle", "tmdb_show_name": movie_candidate.get("title") or next((c["title"] for c in series.get("candidates", {}).get("tmdb", []) if c["provider_id"] == mapping["tmdb"]["series_id"]), None) or selected_series.get("display_name", ""),
                      "bangumi_show_name": snapshot["episode_catalog"]["bangumi"].get(str(mapping["bangumi"]["subject_id"]), {}).get("name", selected_series.get("bangumi_display_name", "")),
                      **{k: item[k] for k in ("subtitle_suffix", "stored_filename", "original_filename") if k in item}}
             restored[collection].append(entry)
-    selected_resources = [f.get("resource_identity") for f in restored["files"] if not f.get("is_subtitle")]
-    movie_ids = {i["tmdb_movie_id"] for i in selected_resources if i and i["media_type"] == "movie"}
-    movie_subjects = {i["bangumi_subject_id"] for i in selected_resources if i and i["media_type"] == "movie"}
-    if movie_ids and len({f["episode_mapping"]["bangumi"]["episode_id"] for f in restored["files"]
-                          if not f["is_subtitle"]}) > 1:
-        raise HTTPException(422, "同一份 movie.nfo 不能关联多个章节，请分开下载")
-    if movie_ids and len(movie_subjects) > 1:
-        raise HTTPException(422, "ambiguous_resource: movie_subject_download")
-    if movie_ids and (len(movie_ids) > 1 or any(i and i["media_type"] == "tv" for i in selected_resources)):
-        raise HTTPException(422, "ambiguous_resource: mixed_movie_download")
     restored.update(torrent_path=snapshot["torrent"]["source_path"], torrent_name=snapshot["torrent"]["name"],
                     resource_id=None, preview_snapshot=snapshot)
     source = Path(snapshot["torrent"]["source_path"])
@@ -424,12 +415,12 @@ async def augment_preview_session(preview_id: str, revision: int, show_key: str,
         detail = await bangumi.get_subject(provider_id)
         if detail.get("id", provider_id) != provider_id or not detail.get("name") and not detail.get("name_cn"):
             raise HTTPException(422, "invalid_preview_candidate")
-        if detail.get("type", 2) != 2 or (movie and detail.get("platform") == "TV") or (not movie and detail.get("platform") == "剧场版"):
+        if detail.get("type", 2) != 2:
             raise HTTPException(422, "invalid_preview_candidate_media_type")
         detail = dict(detail, id=provider_id)
         if not cached:
             episodes = await bangumi.get_episodes(provider_id, ep_type=None, strict=True)
-            data = {"bangumi": {str(provider_id): {"name": detail.get("name_cn") or detail.get("name", ""),
+            data = {"bangumi": {str(provider_id): {"library": library_info(detail, episodes), "name": detail.get("name_cn") or detail.get("name", ""),
                 "episodes": [dict(ep, raw_sort=ep.get("sort")) for ep in episodes if ep.get("type") in (0, 1)]}}}
     from ...domain.resource_adapters import provider_candidates
     if not existing:

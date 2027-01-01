@@ -20,6 +20,7 @@ from ...db.models import DownloadEpisode, TorrentCard
 from ...db.watch import db
 from ..metadata.nfo.nfo_xml import _write_nfo, mam_ids
 from .mapping import positive_id
+from ...domain.library import decode_episode_ids, encode_episode_ids
 
 log = logging.getLogger(__name__)
 maintenance = Lock()
@@ -57,9 +58,9 @@ class Catalog:
                     snapshot = f.get("episode_mapping_snapshot") or {}
                     bg = (snapshot.get("episode_mapping") or {}).get("bangumi") or {}
                     if bg.get("subject_id"):
-                        self.files[f["target_path"]].add(
-                            (bg["subject_id"], bg.get("episode_id") or 0)
-                        )
+                        ids = f.get("episode_ids") or []
+                        value = encode_episode_ids(ids) if len(ids) > 1 else bg.get("episode_id") or 0
+                        self.files[f["target_path"]].add((bg["subject_id"], value))
 
 
 def roots():
@@ -105,6 +106,14 @@ def read(path):
     info = dict(path=str(path), version=hashlib.sha256(raw).hexdigest(),
                 episode=root.tag == "episodedetails", movie=root.tag == "movie",
                 ids=[positive_id(tags[k].text) if k in tags else 0 for k in KEYS])
+    if KEYS[1] in tags:
+        raw = (tags[KEYS[1]].text or "").strip()
+        if raw.startswith("m"):
+            try:
+                decode_episode_ids(raw)
+                info["ids"][1] = raw
+            except ValueError as exc:
+                log.warning("读取复合章节失败 %s：%s", path, exc)
     return info, xml, root, tags
 
 
@@ -181,12 +190,16 @@ def correct(path, version, subject, episode):
         raise ValueError("文件不在媒体目录内")
     with maintenance:
         info, xml, _, _ = read(path)
-        if info["movie"] and episode:
+        if isinstance(episode, str):
+            episode = encode_episode_ids(decode_episode_ids(episode))
+        if (info["movie"] or info["episode"]) and episode:
             try:
-                if EpisodeLookup().subject_for(episode) != subject:
-                    raise Skip(f"章节 {episode} 不属于条目 {subject}")
+                lookup = EpisodeLookup()
+                for eid in decode_episode_ids(episode):
+                    if lookup.subject_for(eid) != subject:
+                        raise Skip(f"章节 {eid} 不属于条目 {subject}")
             except Skip as exc:
-                log.warning("修正电影 NFO %s 失败：%s", path, exc)
+                log.warning("修正 NFO %s 失败：%s", path, exc)
                 raise ValueError(str(exc)) from exc
         elif info["movie"] and info["ids"][1]:
             raise ValueError("不能清除已有电影章节 ID")
@@ -265,6 +278,18 @@ def fill(path, catalog, lookup):
             raise Skip(f"数据库中存在 {len(candidates)} 组不同的章节映射")
         db_subject, db_episode = next(iter(candidates), (0, 0))
         subject = unique_id("数据库与分集条目 ID", db_subject, info["ids"][0])
+        merged = [value for value in (db_episode, info["ids"][1]) if isinstance(value, str)]
+        if merged:
+            ids = decode_episode_ids(merged[0])
+            if len(set(merged)) != 1 or any(v and v not in ids for v in (legacy, db_episode, info["ids"][1]) if isinstance(v, int)):
+                raise Skip("复合章节与现有记录冲突")
+            if not subject:
+                subject = unique_id("复合章节所属条目", *(lookup.subject_for(eid) for eid in ids))
+            if not subject:
+                raise Skip("缺少复合章节所属条目")
+            extra = mam_ids(subject if KEYS[0] not in tags else None, ids if KEYS[1] not in tags else None)
+            save(path, patch_ids(xml, extra), info["version"])
+            return "updated"
         episode = unique_id("数据库、旧版或已有章节 ID", db_episode, legacy, info["ids"][1])
         if not episode:
             raise Skip("数据库和分集 NFO 均缺少有效章节 ID")

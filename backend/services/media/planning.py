@@ -18,7 +18,6 @@ def build_processing(context: dict) -> dict:
     from .paths import format_download_path
 
     root = Path(context["hardlink_root"])
-    movie_meta = context.get("movie_meta")
     torrent_name = context["torrent_name"]
     subtitle_dir = SUBTITLE_DIR / sanitize_torrent_name(torrent_name)
     operations: list[dict] = []
@@ -26,9 +25,11 @@ def build_processing(context: dict) -> dict:
     def destination(item: dict, suffix: str, *, is_subtitle: bool) -> Path:
         if is_subtitle:
             suffix = subtitle_suffix(item, suffix)
-        if movie_meta:
-            title = movie_meta["tmdb_name"]
-            return root / title / f"{title}{suffix}"
+        if plan := item.get("library_plan"):
+            target = Path(plan["folder"]) / (plan["stem"] + suffix)
+            if context.get("replace_bangumi_id") and not is_subtitle:
+                target = target.with_name(target.name + ".mam-bd-pending")
+            return target
         sub = subscription_path_context(item, context.get("series_name", ""))
         rel = format_download_path(
             config.RSS_PATH_TEMPLATE, sub,
@@ -53,6 +54,13 @@ def build_processing(context: dict) -> dict:
                 item["episode_mapping"], item.get("resource_identity"), revision=item.get("identity_revision"))
         if not is_subtitle and item.get("resource_identity") is not None:
             operation["resource_identity"] = item["resource_identity"]
+        if not is_subtitle:
+            operation["library_type"] = (item.get("library_plan") or {}).get("library_type", "tv")
+            operation["episode_ids"] = item.get("episode_ids", [])
+            if item.get("retry_plan"):
+                operation["retry_plan"] = item["retry_plan"]
+            elif not context.get("skip_nfo", True) and not item.get("library_plan"):
+                operation["retry_series"] = context.get("series_name", "")
         operations.append(operation)
 
     for item in context.get("uploaded_subtitles", []):
@@ -63,8 +71,9 @@ def build_processing(context: dict) -> dict:
             "action": "copy",
         })
 
+    kinds = {op["library_type"] for op in operations if op["action"] == "hardlink"}
     return {
-        "mode": "movie" if movie_meta else "tv",
+        "mode": "movie" if kinds == {"movie"} else "tv",
         "replace_bangumi_id": context.get("replace_bangumi_id"),
         "replaced_history": context.get("replaced_history"),
         "files": operations,

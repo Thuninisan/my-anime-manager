@@ -63,7 +63,7 @@ def episode_catalog(data: dict) -> EpisodeCatalog:
                     for ep in value.get("episodes", [])]}
             result[provider][str(sid)] = {"name": entry.get("name") or "", "seasons": output} if provider == "tvdb" else output
     for sid, entry in data.get("bangumi", {}).items():
-        result["bangumi"][str(sid)] = {"name": entry.get("name") or "", "episodes": [
+        result["bangumi"][str(sid)] = {**entry.get("library", {}), "name": entry.get("name") or "", "episodes": [
             {"subject_id": int(sid), "episode_id": ep.get("id"),
              **({"episode_type": ep["type"]} if "type" in ep else {}),
              "episode_number": ep.get("ep"), "episode_absolute": ep.get("raw_sort", ep.get("sort")),

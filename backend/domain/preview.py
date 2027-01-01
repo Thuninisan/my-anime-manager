@@ -62,6 +62,7 @@ class PreviewDownloadFile(TypedDict):
     file_id: str
     mapping: EpisodeMapping
     tmdb_movie_id: NotRequired[int]
+    episode_ids: NotRequired[list[int]]
     subtitle_suffix: NotRequired[str]
 
 

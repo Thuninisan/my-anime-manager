@@ -76,6 +76,7 @@ export interface DownloadFileEntry {
   file_id: string;
   mapping: EpisodeMapping;
   tmdb_movie_id?: number;
+  episode_ids?: number[];
   subtitle_suffix?: string;
 }
 

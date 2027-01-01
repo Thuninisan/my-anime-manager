@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 from collections import Counter
 
+from ..media.library import is_movie_path
 from ... import config, data
 from ...db import mapping_changes as store
 from ...db.download_episode_mapping import episode_mapping
@@ -117,6 +118,8 @@ async def rebuild_for_mapping(task, persist):
                     media = Path(record.get("download_path") or "")
                     if not media.is_absolute() or ".." in media.parts or len(media.parts) < 4:
                         raise ValueError("下载记录没有可用的实际媒体文件路径")
+                    if is_movie_path(media):
+                        raise ValueError("电影目录不适用剧集映射重建，请使用单集重新生成")
                     if path_counts[str(media)] > 1:
                         raise ValueError("多条下载记录共用同一媒体路径，无法确定单集 NFO")
                     if media.exists() and not media.is_file():
