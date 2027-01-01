@@ -3,14 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import TorrentUpload from '@/components/torrent/TorrentUpload';
 import TorrentPreview from '@/components/torrent/TorrentPreview';
 import PosterCard from '@/components/shared/PosterCard';
-import { getTorrentCollections, parseAndSearchTorrent, type TorrentCollectionCard } from '@/api/torrentApi';
+import { getTorrentCollections, parseAndSearchTorrent, previewRssTorrent, type TorrentCollectionCard } from '@/api/torrentApi';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { previewResourceTorrent } from '@/api/resourcesApi';
 
 export default function TorrentPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const replacement = location.state as { replaceBangumiId?: number; replaceName?: string; resourceId?: number } | null;
+  const replacement = location.state as { replaceBangumiId?: number; replaceName?: string; resourceId?: number; rssTorrentUrl?: string } | null;
+  const rssTorrentUrl = replacement?.rssTorrentUrl;
   const [searchResult, setSearchResult] = useState<TorrentPreviewResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resourceLoading, setResourceLoading] = useState(false);
@@ -43,8 +44,8 @@ export default function TorrentPage() {
   }, [refreshCollections]);
 
   useEffect(() => {
-    if (!replacement?.resourceId) return;
-    const requestKey = `${location.key}:${replacement.resourceId}:${resourceAttempt}`;
+    if (!replacement?.resourceId && !rssTorrentUrl) return;
+    const requestKey = `${location.key}:${replacement?.resourceId ?? rssTorrentUrl}:${resourceAttempt}`;
     // Activity reconnects effects on return; keep an already loaded preview intact.
     if (completedResourceRequest.current === requestKey) return;
     let active = true;
@@ -55,7 +56,7 @@ export default function TorrentPage() {
     if (resourceRequest.current?.key !== requestKey) {
       resourceRequest.current = {
         key: requestKey,
-        promise: previewResourceTorrent(replacement.resourceId),
+        promise: replacement?.resourceId ? previewResourceTorrent(replacement.resourceId) : previewRssTorrent(rssTorrentUrl!),
       };
     }
     void resourceRequest.current.promise.then((result) => {
@@ -70,7 +71,7 @@ export default function TorrentPage() {
     return () => {
       active = false;
     };
-  }, [replacement?.resourceId, location.key, resourceAttempt]);
+  }, [replacement?.resourceId, rssTorrentUrl, location.key, resourceAttempt]);
 
   // Parse-and-search handler for the upload dropzone
   const handleParseTorrent = async (file: File) => {
@@ -86,7 +87,7 @@ export default function TorrentPage() {
 
   const handleClosePreview = () => {
     setSearchResult(null);
-    if (replacement?.replaceBangumiId || replacement?.resourceId) navigate('/torrent', { replace: true, state: null });
+    if (replacement?.replaceBangumiId || replacement?.resourceId || rssTorrentUrl) navigate('/torrent', { replace: true, state: null });
   };
 
   const showOverlay = searchResult && !searchResult.error && searchResult.parsed_files;
@@ -143,7 +144,7 @@ export default function TorrentPage() {
               className="inline-flex items-center gap-2 rounded-lg bg-primary text-primary-foreground px-5 py-2.5 text-sm font-semibold hover:bg-primary/85 shadow-md shadow-primary/15 transition cursor-pointer"
               onClick={() => {
                 setError(null);
-                if (replacement?.resourceId) setResourceAttempt((attempt) => attempt + 1);
+                if (replacement?.resourceId || rssTorrentUrl) setResourceAttempt((attempt) => attempt + 1);
               }}
             >
               Try Again

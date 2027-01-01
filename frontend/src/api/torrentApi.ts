@@ -1,9 +1,19 @@
+import { apiFetch } from './client';
 import type { EpisodeMapping } from '@/types/episode';
 import { normalizeTorrentPreview } from '@/lib/episodeAdapters';
 import type { TorrentPreviewResponse } from '@/types/preview';
 import type { AppConfig } from '../types/preview';
 
 const API_BASE = '/api';
+
+export async function previewRssTorrent(url: string) {
+  const preview = await apiFetch<unknown>(`${API_BASE}/torrent/rss-preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  }, 120_000);
+  return normalizeTorrentPreview(preview);
+}
 
 export interface TorrentCollectionCard {
   card_key: string;

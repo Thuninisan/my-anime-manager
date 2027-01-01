@@ -34,7 +34,7 @@ from .selection import SOURCE_PRIORITY
 logger = logging.getLogger(__name__)
 
 
-async def _download_torrent_file(torrent_url: str, max_retries: int = 3) -> bytes:
+async def download_torrent_file(torrent_url: str, max_retries: int = 3) -> bytes:
     """Download a .torrent file.  Retry is handled by fetch_with_retry.
 
     The only extra logic beyond fetch_with_retry is detecting HTML error
@@ -117,7 +117,7 @@ async def download_item(item: dict, bangumi_id: int, source: str, sub: dict, met
 
     # ── Download .torrent ──────────────────────────────────────────
     try:
-        torrent_content = await _download_torrent_file(torrent_url)
+        torrent_content = await download_torrent_file(torrent_url)
     except httpx.HTTPStatusError as e:
         status = e.response.status_code if hasattr(e.response, 'status_code') else '?'
         logger.error("下载 .torrent 失败 (HTTP %s): %s", status, safe_url(torrent_url))

@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import type { RssFeedItem } from '@/types/preview';
 import { TAG_COLORS } from './TagFilterPanel';
@@ -56,6 +57,7 @@ interface Props {
 }
 
 export default function FeedPreview({ items, selectedTags, excludeKeywords = [] }: Props) {
+  const navigate = useNavigate();
   const [showAll, setShowAll] = useState(false);
 
   if (items.length === 0) {
@@ -67,7 +69,7 @@ export default function FeedPreview({ items, selectedTags, excludeKeywords = [] 
   const hidden = marked.length - INITIAL_SHOW;
 
   return (
-    <div>
+    <div className="overflow-x-auto">
       {/* Table */}
       <table className="w-full text-left border-collapse">
         <thead className="bg-muted/30">
@@ -76,6 +78,7 @@ export default function FeedPreview({ items, selectedTags, excludeKeywords = [] 
             <th className="px-4 py-2 font-semibold w-20">Size</th>
             <th className="px-4 py-2 font-semibold">Tags</th>
             <th className="px-5 py-2 font-semibold w-14 text-center">Status</th>
+            <th className="px-4 py-2 font-semibold text-center">Torrent</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/50">
@@ -128,6 +131,17 @@ export default function FeedPreview({ items, selectedTags, excludeKeywords = [] 
                       <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
                     </svg>
                   )}
+                </td>
+                <td className="px-4 py-2.5 text-center">
+                  <button
+                    type="button"
+                    className="cursor-pointer whitespace-nowrap rounded-md border border-primary/30 px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={!item.torrent_url}
+                    title={item.torrent_url ? '在 Torrent 页面确认分集和下载' : '该条目没有种子链接'}
+                    onClick={() => navigate('/torrent', { state: { rssTorrentUrl: item.torrent_url } })}
+                  >
+                    合集下载
+                  </button>
                 </td>
               </tr>
             );

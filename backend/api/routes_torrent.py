@@ -5,11 +5,13 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+import httpx
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 
 from .routes_auth import admin, current
-from .. import data
+from .. import config, data
 from ..clients.errors import MissingAPIKeyError
 from ..services.torrent import submission, queries
 from ..utils.paths import SUBTITLE_DIR
@@ -154,9 +156,32 @@ async def torrent_parse_and_search(file: UploadFile = File(...)):
     if not file.filename or not file.filename.endswith(".torrent"):
         raise HTTPException(400, "请上传 .torrent 文件")
 
-    # Save uploaded file to temp location
+    return await _preview_torrent_bytes(await file.read())
+
+
+@router.post("/api/torrent/rss-preview")
+async def rss_torrent_preview(url: str = Body(embed=True)):
+    from ..services.subscriptions.episode_download import download_torrent_file
+
+    # 仅使用蜜柑种子路径，下载地址始终由服务端配置决定。
+    try:
+        path = urlsplit(url).path
+    except ValueError as exc:
+        logger.warning("RSS 合集种子链接解析失败: %s", exc)
+        raise HTTPException(400, "无效的种子链接") from exc
+    if not re.fullmatch(r"/Download/(?:[\w-]+/)*[\w-]+[.]torrent", path, re.I):
+        raise HTTPException(400, "仅支持蜜柑 RSS 的 .torrent 下载链接")
+    try:
+        content = await download_torrent_file(config.MIKAN_BASE_URL.rstrip("/") + path, max_retries=1)
+    except httpx.HTTPError as exc:
+        logger.warning("RSS 合集种子下载失败 %s: %s: %s", path, type(exc).__name__, exc)
+        raise HTTPException(502, "无法下载 RSS 合集种子，请稍后重试") from exc
+    return await _preview_torrent_bytes(content)
+
+
+async def _preview_torrent_bytes(content: bytes):
     with tempfile.NamedTemporaryFile(suffix=".torrent", delete=False) as tmp:
-        tmp.write(await file.read())
+        tmp.write(content)
         tmp_path = tmp.name
 
     try:
