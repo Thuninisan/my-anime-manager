@@ -4,7 +4,6 @@ import json
 import secrets
 from hashlib import sha256
 from ipaddress import ip_address, ip_network
-from pathlib import PurePosixPath
 from time import time
 from typing import Literal
 from urllib.parse import urlsplit
@@ -16,9 +15,10 @@ from sqlalchemy import delete, func, select, update
 from .safe_route import SafeRoute
 from .routes_auth import admin, current
 from ..db.models import Account
+from ..services.watch_sync import nfo
 from ..services.watch_sync.bindings import detach
 from ..clients.watch import authenticate, bgm, guid, jelly, views
-from ..db.watch import Binding, Job, Override, Run, Server, db
+from ..db.watch import Binding, Job, Run, Server, db
 from ..services.watch_sync.auth import seal, token
 from ..services.watch_sync.worker import ACTIONS, enqueue, lock
 
@@ -41,7 +41,6 @@ def server():
 class Config(BaseModel):
     url: str
     key: SecretStr = SecretStr("")
-    paths: dict[str, str] = {}
     allow: list[str] = []
     retention: int = Field(90, ge=0, le=36500)
 
@@ -56,7 +55,6 @@ def settings():
         return {
             "url": c.url,
             "server": c.server,
-            "paths": c.paths,
             "allow": c.allow,
             "retention": c.retention,
             "events": c.events,
@@ -93,9 +91,6 @@ async def save(config: Config):
         allow = [str(ip_network(x, strict=False)) for x in config.allow]
     except ValueError:
         raise HTTPException(400, "无效 IP 或网段") from None
-    for p in [*config.paths, *config.paths.values()]:
-        if not PurePosixPath(p).is_absolute() or ".." in PurePosixPath(p).parts:
-            raise HTTPException(400, "路径规则须为绝对路径")
     with db() as s:
         old = s.get(Server, 1)
     if old:
@@ -107,7 +102,6 @@ async def save(config: Config):
         id=1,
         url=url,
         key=seal(key, old is None) if key else old.key,
-        paths=config.paths,
         allow=allow,
         retention=config.retention,
     )
@@ -118,9 +112,6 @@ async def save(config: Config):
             current = s.get(Server, 1)
             if current and current.server != c.server:
                 raise HTTPException(409, "服务器身份不符，已阻止旧账号迁移")
-            if current and current.paths != c.paths:
-                s.execute(update(Binding).values(revision=Binding.revision + 1))
-                s.execute(delete(Run).filter_by(mode="baseline"))
             s.merge(c)
     return {"name": info["ServerName"]}
 
@@ -421,13 +412,6 @@ def overview(owner=Depends(scope)):
         }
 
 
-@router.get("/mappings")
-def mappings():
-    with db() as s:
-        return [{"path": row.path, "targets": row.targets}
-                for row in s.scalars(select(Override).order_by(Override.path))]
-
-
 @router.get("/history")
 @router.get("/pending")
 def history(
@@ -484,38 +468,6 @@ def retry(identity: str, account=Depends(current)):
     return {}
 
 
-class Correction(BaseModel):
-    targets: list[tuple[PositiveInt, int]] = Field(min_length=1, max_length=100)
-
-
-@router.post("/pending/{identity}/resolve", dependencies=[Depends(admin)])
-async def resolve(identity: str, body: Correction):
-    async with lock:
-        with db(True) as s:
-            j = need(s.get(Job, identity))
-            if j.status != "pending" or any(
-                e < 0 or (not e and not j.data.get("movie")) for _, e in body.targets
-            ):
-                raise HTTPException(409, "请检查待处理状态和章节 ID")
-            path = j.data["path"]
-            s.merge(
-                Override(
-                    path=path,
-                    fingerprint=j.data["fingerprint"],
-                    targets=sorted(set(body.targets)),
-                )
-            )
-            for row in s.scalars(select(Job).filter_by(status="pending")):
-                if row.data.get("path") == path:
-                    if row.kind in ("review", "selected"):
-                        row.status = "skipped"
-                        row.detail = "已修正，请重新预览"
-                    else:
-                        row.status = "queued"
-                        row.attempts = 0
-    return {}
-
-
 @router.post("/bindings/{identity}/previews", status_code=202)
 def preview(identity: str, mode: Literal["history", "diff"] = "history", account=Depends(current)):
     with db(True) as s:
@@ -557,4 +509,43 @@ def apply(identity: str, indices: list[int], account=Depends(current)):
                 raise HTTPException(400, "选择包含不可执行项")
             enqueue(s, b, run.rows[index])
         run.mode = "applied"
+    return {}
+
+
+class Correction(BaseModel):
+    path: str
+    version: str
+    subject: PositiveInt = Field(le=999999999999999999)
+    episode: int = Field(default=0, ge=0, le=999999999999999999)
+
+
+@router.get("/nfo", dependencies=[Depends(admin)])
+def nfo_files(query: str = "", offset: int = Query(0, ge=0)):
+    return nfo.search(query, offset)
+
+
+@router.post("/nfo/backfill", dependencies=[Depends(admin)])
+def backfill_nfo():
+    return nfo.backfill()
+
+
+@router.post("/nfo/correct", dependencies=[Depends(admin)])
+def correct_nfo(body: Correction):
+    try:
+        nfo.correct(body.path, body.version, body.subject, body.episode)
+    except nfo.ERRORS:
+        raise HTTPException(409, "无法修改，请检查文件版本、目录权限和章节 ID") from None
+    return {}
+
+
+@router.post("/pending/{identity}/resolve", dependencies=[Depends(admin)])
+def resolve(identity: str):
+    with db(True) as s:
+        j = need(s.get(Job, identity))
+        if j.status != "pending":
+            raise HTTPException(409, "任务状态已变更")
+        if j.kind in ("review", "selected"):
+            j.status, j.detail = "skipped", "映射已处理，请重新预览"
+        else:
+            j.status, j.attempts, j.due = "queued", 0, time()
     return {}

@@ -15,10 +15,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { BindingDialog } from '@/components/watch/BindingDialog';
 import { PreviewTree } from '@/components/watch/PreviewTree';
-type Mapping = { path: string; targets: number[][] };
+import { NfoPanel } from '@/components/watch/NfoPanel';
 export default function WatchSyncPage({ manage = false }: { manage?: boolean }) {
-  const tabs = ['概览', '账号绑定', '历史记录', '待处理', '同步预览', '手动映射'];
-  const [mappings, setMappings] = useState<Mapping[]>([]);
+  const tabs = ['概览', '账号绑定', '历史记录', '待处理', '同步预览', 'NFO 管理'];
+  const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const [tab, select] = useState(0),
     [page, setPage] = useState(0),
@@ -34,7 +34,7 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
   useEffect(() => {
     let live = true;
     async function load() {
-      const [b, o, h, maps] = await Promise.all([
+      const [b, o, h] = await Promise.all([
         watch<Binding[]>('bindings?manage=' + manage),
         watch<Overview>('overview?manage=' + manage),
         watch<Job[]>(
@@ -46,10 +46,8 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
             '&status=' +
             status + '&manage=' + manage,
         ),
-        tab === 5 ? watch<Mapping[]>('mappings') : [],
       ]);
       if (live) {
-        setMappings(maps);
         setBindings(b);
         stats(o);
         setJobs(
@@ -96,16 +94,6 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
       toast.info('预览已排队，完成后点击查看结果');
     }
   }
-  function fix(j: Job) {
-    const raw = prompt(
-      '所有账号共享。输入条目ID/章节ID，多章用英文逗号分隔。' +
-        (j.movie ? '无章节电影用 0 作为章节 ID。' : ''),
-    );
-    if (raw)
-      void mutate('pending/' + j.id + '/resolve', 'POST', {
-        targets: raw.split(',').map((x) => x.split('/').map(Number)),
-      });
-  }
   const counts = overview.counts;
   return (
     <div className="space-y-5">
@@ -124,7 +112,7 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
         </Button>}
       </div>
       <div className="flex gap-4 border-b border-border overflow-x-auto">
-        {tabs.map((name, i) => manage && i === 4 ? null : (
+        {tabs.map((name, i) => (manage ? i === 4 : i === 5) ? null : (
           <button
             key={name}
             onClick={() => change(i)}
@@ -236,13 +224,7 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
           }}
         />
       )}
-      {tab === 5 && <section className={panel}>
-        <p>{manage ? '在待处理任务中修正映射，变更将对所有账号生效。' : '全局共享映射 · 只读'}</p>
-        {!mappings.length && <p>暂无手动映射</p>}
-        {mappings.map(m => <div key={m.path} className="break-all">
-          {m.path} → {m.targets.map(t => t.join('/')).join('、')}
-        </div>)}
-      </section>}
+      {manage && tab === 5 && <NfoPanel initial={query} />}
       {tab >= 2 && tab <= 4 && (
         <div className="flex gap-3 items-center flex-wrap">
           <select
@@ -337,9 +319,17 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
                 }}>删除历史</Button>
               )}
               {manage && j.status === 'pending' && (
-                <Button variant="outline" onClick={() => fix(j)}>
-                  修正映射
-                </Button>
+                <>
+                  <Button variant="outline" onClick={() => {
+                    setQuery(j.path?.split('/').pop()?.replace(/\.[^.]+$/, '') ?? '');
+                    change(5);
+                  }}>查找 NFO</Button>
+                  <Button variant="outline" onClick={() => {
+                    const preview = ['review', 'selected'].includes(j.kind);
+                    if (confirm('确认 Jellyfin 已刷新元数据？' + (preview ? '此任务将关闭，请重新预览。' : '将重新读取最新 ID 并重试。')))
+                      void mutate('pending/' + j.id + '/resolve');
+                  }}>刷新后处理</Button>
+                </>
               )}
               {!manage && bindings.some(b => b.id === j.binding) && ['failed', 'retry'].includes(j.status) && (
                 <Button

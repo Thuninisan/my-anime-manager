@@ -5,7 +5,6 @@ import { watch, field, panel, report } from '@/api/watch';
 type Server = {
   url?: string;
   server?: string;
-  paths?: Record<string, string>;
   allow?: string[];
   retention?: number;
   configured?: boolean;
@@ -30,16 +29,10 @@ const template = JSON.stringify(
 export default function JellyfinPanel() {
   const [config, set] = useState<Server>({});
   const [key, setKey] = useState(''),
-    [secret, show] = useState(''),
-    [rules, paths] = useState('');
+    [secret, show] = useState('');
   const [busy, loading] = useState(false);
   function populate(c: Server) {
     set(c);
-    paths(
-      Object.entries(c.paths ?? {})
-        .map((pair) => pair.join(' => '))
-        .join('\n'),
-    );
   }
   useEffect(() => {
     let live = true;
@@ -57,19 +50,9 @@ export default function JellyfinPanel() {
   async function save() {
     loading(true);
     try {
-      const pairs = rules
-        .split('\n')
-        .filter((x) => x.trim())
-        .map((x) => x.split('=>').map((v) => v.trim()));
-      if (
-        pairs.some((p) => p.length !== 2) ||
-        new Set(pairs.map((p) => p[0])).size !== pairs.length
-      )
-        throw Error('每行输入一组不重复的路径规则');
       const r = await watch<{ name: string }>('server', 'PATCH', {
         url: config.url,
         key,
-        paths: Object.fromEntries(pairs),
         allow: config.allow?.map((x) => x.trim()).filter(Boolean),
         retention: config.retention,
       });
@@ -104,15 +87,6 @@ export default function JellyfinPanel() {
             value={key}
             placeholder={config.server ? '留空保留原密钥' : 'Jellyfin API Key'}
             onChange={(e) => setKey(e.target.value)}
-          />
-        </label>
-        <label className="block">
-          路径映射 · Jellyfin → MAM
-          <textarea
-            className={field}
-            placeholder="/data/anime => /media/anime"
-            value={rules}
-            onChange={(e) => paths(e.target.value)}
           />
         </label>
         <label className="block">

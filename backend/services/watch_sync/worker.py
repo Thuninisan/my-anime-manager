@@ -10,7 +10,7 @@ from sqlalchemy import delete, exists, select
 from ...clients.watch import Remote, guid, items, jelly
 from ...db.models import Account
 from ...db.watch import Binding, Job, Run, Server, db
-from .mapping import Catalog, translate
+from .mapping import resolve_ids
 from .sync import Ambiguous, sync_target
 
 log = logging.getLogger(__name__)
@@ -39,7 +39,6 @@ def enqueue(s, b, row):
 
 
 async def scan(server, b, mode):
-    catalog = await asyncio.to_thread(Catalog)
     rows = []
     seen = {}
     with db() as s:
@@ -62,9 +61,10 @@ async def scan(server, b, mode):
                 ):
                     raise HTTPException(409, "绑定已更改，请重新预览")
         ident = guid(item["Id"])
-        path = translate(item.get("Path"), server.paths)
-        fingerprint, targets = catalog.resolve(path, item["Type"] == "Movie")
+        path = item.get("Path", "")
+        fingerprint, targets = resolve_ids(item)
         if not fingerprint:
+            log.info("观看同步缺少有效的 MAM ProviderIds，跳过 item=%s", ident)
             continue
         seen[ident] = played
         if mode == "scheduled" and (
@@ -151,7 +151,7 @@ async def execute(server, b, j):
         return "succeeded", f"预览 {len(run.rows)} 项", {"run": run.id}
     if j.kind not in ("PlaybackStop", "selected") and not b.policy["manual"]:
         return "skipped", "已关闭手动标记", {}
-    item = await jelly(server, f"/Items/{j.item}", userId=b.jelly, fields="Path")
+    item = await jelly(server, f"/Items/{j.item}", userId=b.jelly, fields="ProviderIds,Path")
     if item.get("Type") not in ("Movie", "Episode"):
         return "skipped", "非视频", {}
     ancestors = await jelly(server, f"/Items/{j.item}/Ancestors", userId=b.jelly)
@@ -168,12 +168,11 @@ async def execute(server, b, j):
         and played != j.data["expected"]
     ):
         return "skipped", "事件状态已过期", {}
-    path = translate(item.get("Path"), server.paths)
-    catalog = await asyncio.to_thread(Catalog)
-    fingerprint, targets = catalog.resolve(path, item["Type"] == "Movie")
+    path = item.get("Path", "")
+    fingerprint, targets = resolve_ids(item)
     if not fingerprint:
         log.info("观看同步无映射，跳过 item=%s", j.item)
-        return "skipped", "无 MAM 映射", {}
+        return "skipped", "缺少有效的 MAM ProviderIds", {"path": path}
     data = {
         **j.data,
         "path": path,
@@ -182,16 +181,13 @@ async def execute(server, b, j):
     }
     if j.kind == "selected":
         if (
-            path != j.data["path"]
-            or fingerprint != j.data["fingerprint"]
+            fingerprint != j.data["fingerprint"]
             or b.revision != j.data["revision"]
             or played != j.data["played"]
             or j.data["target"] not in targets
         ):
             return "skipped", "预览已过期", {}
         targets = [j.data["target"]]
-    if not targets:
-        return "pending", "映射冲突或缺少章节", data
     if j.kind == "selected":
         try:
             action = await sync_target(b, j.item, targets[0], played, True)

@@ -85,7 +85,7 @@ async def items(server, b):
                 parentId=library,
                 recursive=True,
                 includeItemTypes="Episode,Movie",
-                fields="Path",
+                fields="ProviderIds,Path",
                 enableUserData=True,
                 startIndex=offset,
                 limit=200,

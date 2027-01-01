@@ -30,7 +30,6 @@ class Server(Base):
     server: Mapped[str]
     key: Mapped[str]
     digest: Mapped[str] = mapped_column(default="")
-    paths: Mapped[dict] = mapped_column(JSON)
     allow: Mapped[list] = mapped_column(JSON)
     default_policy: Mapped[dict] = mapped_column(JSON, default=dict)
     retention: Mapped[int]
@@ -68,13 +67,6 @@ class Job(Base):
     attempts: Mapped[int] = mapped_column(default=0)
     detail: Mapped[str] = mapped_column(default="")
     data: Mapped[dict] = mapped_column(JSON, default=dict)
-
-
-class Override(Base):
-    __tablename__ = "watch_overrides"
-    path: Mapped[str] = mapped_column(primary_key=True)
-    fingerprint: Mapped[str]
-    targets: Mapped[list] = mapped_column(JSON)
 
 
 class State(Base):
@@ -120,3 +112,8 @@ def migrate_watch(connection):
         sql("UPDATE watch_jobs SET mam_user_id = (SELECT mam_user_id FROM watch_bindings WHERE id = watch_jobs.binding)")
     if "default_policy" not in {r[1] for r in sql("PRAGMA table_info(watch_server)")}:
         sql("ALTER TABLE watch_server ADD COLUMN default_policy JSON NOT NULL DEFAULT '{}'")
+    if "paths" in {r[1] for r in sql("PRAGMA table_info(watch_server)")}:
+        sql("ALTER TABLE watch_server DROP COLUMN paths")
+        sql("UPDATE watch_bindings SET revision = revision + 1")
+        sql("DELETE FROM watch_runs WHERE mode = 'baseline'")
+    sql("DROP TABLE IF EXISTS watch_overrides")

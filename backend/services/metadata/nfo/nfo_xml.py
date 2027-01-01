@@ -86,6 +86,15 @@ def _sanitize_filename(name: str | None) -> str:
     return re.sub(r'[<>:"/\\|?*]', "", name).strip()
 
 
+def mam_ids(subject, episode=None):
+    """仅输出有效的自定义标识，保留旧版 bangumiid。"""
+    return "".join(
+        f'  <uniqueid type="MamBangumi{key}">{value}</uniqueid>\n'
+        for key, value in (("Subject", subject), ("Episode", episode))
+        if value and str(value).isascii() and str(value).isdecimal() and int(value) > 0
+    )
+
+
 def generate_episode_nfo(
     episode: ResolvedEpisode,
     *,
@@ -153,7 +162,7 @@ def generate_episode_nfo(
   <episode>{episode_number}</episode>
   <year>{year}</year>
   <bangumiid>{bangumi_ep_id if bangumi_ep_id is not None else ''}</bangumiid>
-  <plot>{_escape_xml(plot)}</plot>
+{mam_ids(episode["mapping"]["bangumi"]["subject_id"], bangumi_ep_id)}  <plot>{_escape_xml(plot)}</plot>
   <aired>{air_date or ''}</aired>
   <premiered>{air_date or ''}</premiered>
   <runtime>{runtime_text}</runtime>
@@ -248,7 +257,7 @@ def generate_season_nfo(
   <year>{year}</year>
   <seasonnumber>{season_number}</seasonnumber>
 {bangumi_tag}
-{tvdb_tag + chr(10) if tvdb_tag else ''}</season>
+{mam_ids(bangumi_id)}{tvdb_tag + chr(10) if tvdb_tag else ''}</season>
 """
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -297,7 +306,7 @@ def generate_movie_nfo(
     xml = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <movie>
 {tmdb_tag}
-{bangumi_tag + chr(10) if bangumi_tag else ""}</movie>
+{bangumi_tag + chr(10) if bangumi_tag else ""}{mam_ids(bangumi_id)}</movie>
 """
     _write_nfo(file_path, xml)
     return str(file_path)

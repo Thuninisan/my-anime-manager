@@ -12,7 +12,7 @@ export function watch<T = unknown>(
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
     },
-    30000,
+    path === 'nfo/backfill' ? 1800000 : 30000,
   );
 }
 export function report(e: unknown) {
