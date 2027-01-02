@@ -84,7 +84,7 @@ export function MediaDirectoryFields({ config, dirty, onChange }: Props) {
   );
 }
 
-export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
+export default function GeneralConfigForm({ config, dirty, onChange, metadata }: Props & { metadata: boolean }) {
   const [lastProxyHost, setLastProxyHost] = useState('');
   const proxyEnabled = Boolean(config.PROXY_HOST);
 
@@ -106,7 +106,7 @@ export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* ── API & Metadata ── */}
+      {metadata ? (
       <SectionCard icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>} title="API &amp; Metadata">
         <div className="grid grid-cols-1 gap-5">
           <FieldRow label="TMDB API Key" hint="Used for fetching series artwork and descriptions.">
@@ -157,7 +157,7 @@ export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
         </div>
       </SectionCard>
 
-      {/* ── Proxy Settings ── */}
+      ) : <>
       <SectionCard icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>} title="Proxy Settings">
         <div className="flex items-center justify-between mb-5">
           <span className="text-xs text-muted-foreground">HTTP proxy for external API requests</span>
@@ -196,7 +196,7 @@ export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
         </div>
       </SectionCard>
 
-      {/* ── Directories & URLs ── */}
+
       <SectionCard icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>} title="媒体目录与网址">
         <div className="flex flex-col gap-5">
           <MediaDirectoryFields config={config} dirty={dirty} onChange={onChange} />
@@ -221,29 +221,7 @@ export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
           </FieldRow>
         </div>
       </SectionCard>
-
-      {/* ── Status bar ── */}
-      <div className="bg-accent/10 p-5 rounded-xl border border-accent/20 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <div className="w-10 h-10 rounded-full bg-accent flex items-center justify-center text-white">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          </div>
-          <div>
-            <p className="font-semibold text-sm text-foreground">Configuration Status</p>
-            <p className="text-xs text-muted-foreground">
-              {Object.keys(dirty).length > 0
-                ? `${Object.keys(dirty).length} unsaved change(s) pending`
-                : 'All settings saved and up to date.'}
-            </p>
-          </div>
-        </div>
-        <button
-          className="px-4 py-2 bg-accent text-white rounded-lg text-xs font-bold hover:opacity-90 transition-opacity cursor-pointer"
-          onClick={() => {}} // placeholder
-        >
-          Reset Defaults
-        </button>
-      </div>
+      </>}
     </div>
   );
 }

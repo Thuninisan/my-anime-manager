@@ -15,10 +15,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { BindingDialog } from '@/components/watch/BindingDialog';
 import { PreviewTree } from '@/components/watch/PreviewTree';
-import { NfoPanel } from '@/components/watch/NfoPanel';
+
 export default function WatchSyncPage({ manage = false }: { manage?: boolean }) {
-  const tabs = ['概览', '账号绑定', '历史记录', '待处理', '同步预览', 'NFO 管理'];
-  const [query, setQuery] = useState('');
+  const tabs = ['概览', '账号绑定', '历史记录', '待处理', '同步预览'];
   const navigate = useNavigate();
   const [tab, select] = useState(0),
     [page, setPage] = useState(0),
@@ -106,13 +105,13 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
         </div>
         {manage && <Button
           variant="outline"
-          onClick={() => navigate('/settings?tab=jellyfin')}
+          onClick={() => navigate('/admin/connections/jellyfin')}
         >
           连接设置
         </Button>}
       </div>
       <div className="flex gap-4 border-b border-border overflow-x-auto">
-        {tabs.map((name, i) => (manage ? i === 4 : i === 5) ? null : (
+        {tabs.map((name, i) => manage && i === 4 ? null : (
           <button
             key={name}
             onClick={() => change(i)}
@@ -224,7 +223,6 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
           }}
         />
       )}
-      {manage && tab === 5 && <NfoPanel initial={query} />}
       {tab >= 2 && tab <= 4 && (
         <div className="flex gap-3 items-center flex-wrap">
           <select
@@ -321,8 +319,8 @@ export default function WatchSyncPage({ manage = false }: { manage?: boolean }) 
               {manage && j.status === 'pending' && (
                 <>
                   <Button variant="outline" onClick={() => {
-                    setQuery(j.path?.split('/').pop()?.replace(/\.[^.]+$/, '') ?? '');
-                    change(5);
+                    const query = j.path?.split('/').pop()?.replace(/\.[^.]+$/, '') ?? '';
+                    navigate('/admin/nfo', { state: { query } });
                   }}>查找 NFO</Button>
                   <Button variant="outline" onClick={() => {
                     const preview = ['review', 'selected'].includes(j.kind);
