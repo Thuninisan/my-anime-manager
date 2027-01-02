@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from .connection import new_session
 from .models import DownloadEpisode, Subscription, SubscriptionFeed
@@ -36,6 +36,18 @@ def get_all(bangumi_id: int):
     with new_session() as session:
         return {str(row.episode_number): _entry(row)
                 for row in _rows(session, bangumi_id)}
+
+
+def covers_range(bangumi_id: int, source: str, start: int, end: int) -> bool:
+    # 同一订阅的集号唯一，只统计指定来源已下载的集数。
+    with new_session() as session:
+        count = session.scalar(select(func.count()).select_from(DownloadEpisode).where(
+            DownloadEpisode.bangumi_id == bangumi_id,
+            DownloadEpisode.source == source,
+            DownloadEpisode.status == "downloaded",
+            DownloadEpisode.episode_number.between(start, end),
+        ))
+        return count == end - start + 1
 
 
 def mutate_episode(bangumi_id: int, ep_num: int, operation):

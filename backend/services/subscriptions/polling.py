@@ -7,7 +7,8 @@ A single poll reuses its feed snapshots and MetadataContext across both sources.
 
 import logging
 
-from ...data import list_subscriptions, get_all_episodes
+from ...data import list_subscriptions, update_subscription
+from ...db.download_history import covers_range
 from ...logging.logging_config import safe_url
 from . import feeds as rss_service
 from ..metadata.providers.bangumi import episode_sort_range, get_cached_episodes, valid_sort_range
@@ -35,9 +36,9 @@ async def process_subscription(
                 if item["bangumi_id"] == bangumi_id), sub)
 
     # 在筛选资源前恢复缺失范围，已完结订阅只修复元数据。
-    needs_repair = not valid_sort_range(sub.get("bgm", {}).get("sortrange"))
-    refreshed = needs_repair and await _refresh_sortrange(bangumi_id, sub)
-
+    refreshed = None
+    if not valid_sort_range(sub.get("bgm", {}).get("sortrange")):
+        refreshed = await _refresh_sortrange(bangumi_id, sub)
 
     if sub.get("active") == 0:
         return 0
@@ -154,12 +155,13 @@ async def process_subscription(
             elif strict:
                 raise RuntimeError(f"副订阅资源处理失败: {item.get('title', '?')}")
 
+    if refreshed is None and new_downloads > 0:
+        refreshed = await _refresh_sortrange(bangumi_id, sub)
+
+    # 已尝试刷新但失败时，保留订阅，下一轮再试。
+    if refreshed is not False:
+        await _check_completion(bangumi_id, sub, refreshed=bool(refreshed))
     if new_downloads > 0:
-        if not needs_repair:
-            refreshed = await _refresh_sortrange(bangumi_id, sub)
-        # 刷新失败时旧范围可能缺少新集，暂不判定完结。
-        if refreshed:
-            await _check_completion(bangumi_id, sub)
         logger.info("RSS 下载新集: bangumi_id=%s name=%s count=%d", bangumi_id, name, new_downloads)
     return new_downloads
 
@@ -185,27 +187,30 @@ async def _refresh_sortrange(bangumi_id: int, sub: dict) -> bool:
         return False
 
 
-async def _check_completion(bangumi_id: int, sub: dict):
-    """Use primary RSS for completion, or backup RSS if it is the only feed."""
-    bgm_sortrange = sub.get("bgm", {}).get("sortrange", [0, 0])
-    if bgm_sortrange[0] <= 0:
-        return
+async def _check_completion(bangumi_id: int, sub: dict, *, refreshed: bool):
+    """有主订阅时只认主订阅，否则使用副订阅。"""
     if sub.get("primary", {}).get("rss_url"):
         required_source = "primary"
     elif sub.get("backup", {}).get("rss_url"):
         required_source = "backup"
     else:
         return
-    episodes = get_all_episodes(bangumi_id)
-    source_sorts = {
-        int(sort) for sort, episode in episodes.items()
-        if episode.get("source") == required_source
-    }
-    expected = set(range(bgm_sortrange[0], bgm_sortrange[1] + 1))
-    if expected and expected.issubset(source_sorts):
-        from ...data import update_subscription
-        update_subscription(bangumi_id, {"active": 0})
-        sub["active"] = 0
-        feed_name = "主订阅" if required_source == "primary" else "副订阅"
-        logger.info("RSS 订阅已完成: bangumi_id=%s source=%s episodes=%d",
-                    bangumi_id, feed_name, len(expected))
+
+    # 无新下载时先查本地记录，仅在可能完结时请求 Bangumi。
+    if not refreshed:
+        if not covers_range(bangumi_id, required_source, *sub["bgm"]["sortrange"]):
+            return
+        if not await _refresh_sortrange(bangumi_id, sub):
+            return
+
+    # 刷新可能改变正篇范围，按最新范围重新核对。
+    start, end = sub["bgm"]["sortrange"]
+    if not covers_range(bangumi_id, required_source, start, end):
+        return
+    if not update_subscription(bangumi_id, {"active": 0}):
+        logger.warning("RSS 完结状态未保存，订阅不存在: bangumi_id=%s", bangumi_id)
+        return
+    sub["active"] = 0
+    feed_name = "主订阅" if required_source == "primary" else "副订阅"
+    logger.info("RSS 订阅已完成: bangumi_id=%s source=%s episodes=%d",
+                bangumi_id, feed_name, end - start + 1)
