@@ -345,6 +345,16 @@ def update_subscription(bangumi_id: int, fields: dict, *, identity_source="expli
     return saved
 
 
+def set_subscription_sort_range(bangumi_id: int, sort_range: list[int]) -> bool:
+    def operation(existing):
+        if existing is None:
+            return None, False
+        existing.setdefault("bgm", {})["sortrange"] = sort_range
+        existing["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        return existing, True
+    return _store.mutate_subscription(bangumi_id, operation)
+
+
 def set_subscription_rss_offset(bangumi_id: int, key: str, offset: int) -> bool:
     if key not in {"primary", "backup"}:
         raise ValueError("RSS key must be primary or backup")

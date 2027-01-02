@@ -1,3 +1,4 @@
+import { episodeRangeTotal } from '@/lib/utils';
 import { useAccount } from '@/api/auth';
 import { useState } from 'react';
 import type { SubscriptionOut } from '@/types/preview';
@@ -13,7 +14,7 @@ interface Props {
 export default function SubscriptionCard({ subscription: s, onOpenHistory, onUnsubscribe, onActivate, onEditMapping }: Props) {
   const isAdmin = useAccount().role === 'admin';
   const rangeStart = s.bgm?.sortrange?.[0] ?? 1;
-  const totalEps = s.bgm?.sortrange ? s.bgm.sortrange[1] - rangeStart + 1 : 0;
+  const totalEps = episodeRangeTotal(s.bgm?.sortrange);
   const downloaded = s.downloaded_count || 0;
   const progressPct = (episode: number) => totalEps > 0 && episode > 0
     ? Math.min(100, Math.max(0, ((episode - rangeStart + 1) / totalEps) * 100))

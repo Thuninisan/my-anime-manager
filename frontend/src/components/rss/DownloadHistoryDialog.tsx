@@ -1,3 +1,4 @@
+import { episodeRangeTotal } from '@/lib/utils';
 import { useAccount } from '@/api/auth';
 import type { CatalogSeason } from '@/types/episode';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -229,7 +230,7 @@ export default function DownloadHistoryDialog({ open, data, loading, subscriptio
               <p className="text-sm text-muted-foreground mt-0.5">
                 Downloaded{' '}
                 <span className="font-bold text-foreground">
-                  {data ? data.episodes.length : 0}/{data ? data.bgm_sortrange[1] - data.bgm_sortrange[0] + 1 : 0}
+                  {data ? data.episodes.length : 0}/{episodeRangeTotal(data?.bgm_sortrange) || '?'}
                 </span>{' '}
                 episodes
               </p>

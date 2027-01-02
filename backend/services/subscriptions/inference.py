@@ -15,7 +15,7 @@ from ...utils.rss_dates import published_before_air_date
 
 from ...domain.resource_resolution import unique_relation, select_provider_result
 
-from ..metadata.providers.bangumi import get_cached_episodes
+from ..metadata.providers.bangumi import episode_sort_range, get_cached_episodes, valid_sort_range
 
 logger = logging.getLogger(__name__)
 
@@ -690,9 +690,7 @@ async def enrich_subscription(
 
         # 2. Get sort range
         eps = await get_cached_episodes(bangumi_id)
-        sorts = [e["sort"] for e in eps if e.get("sort") is not None]
-        bgm_sortrange = [min(sorts), max(sorts)] if sorts else [0, 0]
-        _emit(f"✅ bgm_sortrange={bgm_sortrange}")
+        bgm_sortrange = episode_sort_range(eps)
 
         # 3. Get rating + air_date from subject API (non-fatal)
         bgm_rating = 0.0
@@ -718,6 +716,10 @@ async def enrich_subscription(
         # Prefer the subscription's confirmed identity over community changes.
         stored = get_mapping(bangumi_id)
         subscription = next((sub for sub in list_subscriptions() if sub["bangumi_id"] == bangumi_id), {})
+        previous_range = subscription.get("bgm", {}).get("sortrange")
+        if not valid_sort_range(bgm_sortrange) and valid_sort_range(previous_range):
+            bgm_sortrange = previous_range
+        _emit(f"bgm_sortrange={bgm_sortrange}")
         confirmed = subscription.get("resource_identity", {})
         # 4. TMDB info from SQLite community mappings
         tmdb_id = get_tmdb_id(bangumi_id)

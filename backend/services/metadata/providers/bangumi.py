@@ -403,14 +403,32 @@ def match_episode(episodes: list[dict], target_ep_num: int) -> dict | None:
 _bgm_ep_cache: dict[int, list[dict]] = {}  # subject_id → episodes
 
 
-async def get_cached_episodes(subject_id: int) -> list[dict]:
+def episode_sort_range(episodes: list[dict]) -> list[int]:
+    """仅使用正篇的正整数排序号，排除第零集和小数特别篇。"""
+    sorts = [int(n) for ep in episodes if ep.get("type", 0) == 0
+             and type(n := ep.get("sort")) in (int, float) and n > 0 and n % 1 == 0]
+    return [min(sorts), max(sorts)] if sorts else [0, 0]
+
+
+def valid_sort_range(value: list[int] | None) -> bool:
+    return (isinstance(value, list) and len(value) == 2
+            and all(type(n) is int for n in value) and 0 < value[0] <= value[1])
+
+
+async def get_cached_episodes(subject_id: int, *, refresh: bool = False) -> list[dict]:
     """Get episodes for a Bangumi subject (cached)."""
+    if refresh:
+        eps = await bgm_client.get_episodes(subject_id, strict=True)
+        if valid_sort_range(episode_sort_range(eps)):
+            _bgm_ep_cache[subject_id] = eps
+        return eps
     eps = _bgm_ep_cache.get(subject_id)
     if not eps:
         try:
             eps = await bgm_client.get_episodes(subject_id)
             _bgm_ep_cache[subject_id] = eps
         except Exception:
+            logger.warning("获取 Bangumi 章节失败: bangumi_id=%s", subject_id, exc_info=True)
             return []
     return eps
 

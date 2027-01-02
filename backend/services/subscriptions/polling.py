@@ -10,7 +10,7 @@ import logging
 from ...data import list_subscriptions, get_all_episodes
 from ...logging.logging_config import safe_url
 from . import feeds as rss_service
-from ..metadata.providers.bangumi import invalidate_episode_cache, get_cached_episodes
+from ..metadata.providers.bangumi import episode_sort_range, get_cached_episodes, valid_sort_range
 from .inference import _compute_rss_offset
 from ..metadata.context import MetadataContext
 from . import selection, episode_download
@@ -34,7 +34,11 @@ async def process_subscription(
     sub = next((item for item in list_subscriptions()
                 if item["bangumi_id"] == bangumi_id), sub)
 
-    # Skip completed subscriptions
+    # 在筛选资源前恢复缺失范围，已完结订阅只修复元数据。
+    needs_repair = not valid_sort_range(sub.get("bgm", {}).get("sortrange"))
+    refreshed = needs_repair and await _refresh_sortrange(bangumi_id, sub)
+
+
     if sub.get("active") == 0:
         return 0
 
@@ -46,6 +50,8 @@ async def process_subscription(
     name = sub.get("name", str(bangumi_id))
 
     bgm_sortrange = bgm.get("sortrange")
+    if not valid_sort_range(bgm_sortrange):
+        bgm_sortrange = [0, 0]
     air_date = bgm.get("air_date", "")
 
     snapshots: dict[str, dict] = {}
@@ -149,39 +155,34 @@ async def process_subscription(
                 raise RuntimeError(f"副订阅资源处理失败: {item.get('title', '?')}")
 
     if new_downloads > 0:
-        await _refresh_sortrange(bangumi_id, sub)
-        await _check_completion(bangumi_id, sub)
+        if not needs_repair:
+            refreshed = await _refresh_sortrange(bangumi_id, sub)
+        # 刷新失败时旧范围可能缺少新集，暂不判定完结。
+        if refreshed:
+            await _check_completion(bangumi_id, sub)
         logger.info("RSS 下载新集: bangumi_id=%s name=%s count=%d", bangumi_id, name, new_downloads)
     return new_downloads
 
 
-async def _refresh_sortrange(bangumi_id: int, sub: dict):
-    """Re-fetch Bangumi episode list and update bgm.sortrange in the subscription.
-
-    Bangumi entries for currently-airing shows often have incomplete episode
-    lists (fewer sorts than the final count).  After each successful download
-    we refresh the sort range so ``_check_completion`` always sees the latest
-    data and won't prematurely mark a subscription as completed.
-    """
-    sub_bak = sub.get("bgm", {}).get("sortrange")
+async def _refresh_sortrange(bangumi_id: int, sub: dict) -> bool:
+    from ...data import set_subscription_sort_range
+    previous = sub.get("bgm", {}).get("sortrange")
     try:
-        # Clear cached episodes so we get the latest from the API
-        invalidate_episode_cache(bangumi_id)
-        eps = await get_cached_episodes(bangumi_id)
-        sorts = [e["sort"] for e in eps if e.get("sort") is not None]
-        new_range = [min(sorts), max(sorts)] if sorts else [0, 0]
-
-        if sub_bak != new_range:
-            sub.setdefault("bgm", {})["sortrange"] = new_range
-            from ...data import update_subscription
-            bgm_data = dict(sub.get("bgm", {}))
-            bgm_data["sortrange"] = new_range
-            update_subscription(bangumi_id, {"bgm": bgm_data})
-            logger.info("bgm_sortrange refreshed: %s → %s", sub_bak, new_range)
+        eps = await get_cached_episodes(bangumi_id, refresh=True)
+        current = episode_sort_range(eps)
+        if not valid_sort_range(current):
+            logger.warning("Bangumi 无有效正篇集号，保留原范围: bangumi_id=%s range=%s chapters=%d",
+                           bangumi_id, previous, len(eps))
+            return False
+        if current != previous:
+            if not set_subscription_sort_range(bangumi_id, current):
+                return False
+            sub.setdefault("bgm", {})["sortrange"] = current
+            logger.info("订阅集数范围已更新: bangumi_id=%s %s → %s", bangumi_id, previous, current)
+        return True
     except Exception:
-        logger.warning("Failed to refresh bgm_sortrange (non-fatal)", exc_info=True)
-        # Revert cache pop on error so next call can retry with existing cache
-        invalidate_episode_cache(bangumi_id)
+        logger.warning("刷新订阅集数范围失败: bangumi_id=%s range=%s", bangumi_id, previous, exc_info=True)
+        return False
 
 
 async def _check_completion(bangumi_id: int, sub: dict):
