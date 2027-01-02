@@ -146,7 +146,6 @@ def generate_episode_nfo(
     *,
     show_name: str,
     bangumi_subject_name: str,
-    thumb_path: str = "",
     output_dir: str = ".",
     file_stem: str = "",
     overwrite: bool = False,
@@ -197,7 +196,6 @@ def generate_episode_nfo(
 
     # Build XML fragments
     rating_tag = f"  <rating>{rating:.1f}</rating>" if rating > 0 else ""
-    thumb_tag = f"  <thumb>{_escape_xml(thumb_path)}</thumb>" if thumb_path else ""
     tvdbid_tag = f"  <tvdbid>{tvdb_ep_id}</tvdbid>" if tvdb_ep_id else ""
 
     xml = f"""<?xml version="1.0" encoding="utf-8" standalone="yes"?>
@@ -213,7 +211,7 @@ def generate_episode_nfo(
   <aired>{air_date or ''}</aired>
   <premiered>{air_date or ''}</premiered>
   <runtime>{runtime_text}</runtime>
-{rating_tag + chr(10) if rating_tag else ''}{thumb_tag + chr(10) if thumb_tag else ''}{tvdbid_tag + chr(10) if tvdbid_tag else ''}</episodedetails>
+{rating_tag + chr(10) if rating_tag else ''}{tvdbid_tag + chr(10) if tvdbid_tag else ''}</episodedetails>
 """
     _write_nfo(file_path, xml)
     return str(file_path)

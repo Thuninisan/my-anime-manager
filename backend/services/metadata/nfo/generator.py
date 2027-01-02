@@ -471,7 +471,6 @@ async def batch_nfo_generator(
             write_resolved_episode_nfo, episode=rec["resolved"],
             show_name=rec["show_title"],
             bangumi_subject_name=rec["bgm_subject_name"],
-            thumb_path=Path(thumb_path).name if thumb_path else "",
             output_dir=rec["season_dir"], file_stem=rec["file_stem"], overwrite=overwrite,
             preserve_file_stem=refresh_results is not None or rec["exact_stem"],
         )

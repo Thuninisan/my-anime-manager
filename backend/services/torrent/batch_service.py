@@ -712,7 +712,6 @@ async def generate_metadata_collection(
                 f"{ep['bangumi_subject_name']} {ep['episode_number']:02d}") or ""
         generate_episode_nfo(resolved, show_name=tvshow["title"],
                              bangumi_subject_name=ep["bangumi_subject_name"],
-                             thumb_path=Path(thumb).name if thumb else "",
                              output_dir=season_dir)
         summary["imagesDownloaded"] += bool(thumb)
         summary["nfoGenerated"] += 1
