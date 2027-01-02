@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ... import config, data
+from ... import config
 from ...clients import bangumi as bgm_client
 from ...clients.qbittorrent import (
     add_torrent,
@@ -29,10 +29,8 @@ from ...clients.qbittorrent import (
 from ...db import torrents as torrent_store
 from ...utils.torrent_file_reader import read_torrent_file_list
 from ...utils.torrent_hash import compute_info_hash
-from . import replacement
+from . import download_options, takeover
 from ..metadata import posters as rss_poster
-from ..subscriptions.paths import resolve_episode_paths
-from ..media.paths import format_download_path
 from . import recovery
 from .metadata import pre_generate_nfo
 from ..media.planning import build_processing
@@ -74,51 +72,11 @@ def _torrent_show_name(snapshot: dict, files: list[dict]) -> str:
 
 
 def resource_download_options(body: dict, *, is_admin: bool) -> dict | None:
-    """按用户确认的映射检查资源与 RSS 订阅的重叠情况。"""
     from .preview_session import restore_download_request
-
-    request = restore_download_request(body)
-    if request["preview_snapshot"]["torrent"].get("resource_id") is None:
-        return None
-    files = request["files"]
-    videos = [item for item in files if not item["is_subtitle"]]
-    ids = {item["episode_mapping"]["bangumi"]["subject_id"] for item in videos}
-    matches = [sub for sub in data.list_subscriptions() if sub["bangumi_id"] in ids]
-    if not matches:
-        return None
-
-    histories = {sub["bangumi_id"]: data.get_all_episodes(sub["bangumi_id"]) for sub in matches}
-    overlap = any(
-        str(int(ref["episode_absolute"])) in histories.get(ref["subject_id"], {})
-        for item in videos
-        if (ref := item["episode_mapping"]["bangumi"])["episode_absolute"] is not None
-    )
-    reason = None
-    if not is_admin:
-        reason = "仅管理员可替换 RSS 资源"
-    elif len(ids) != 1:
-        reason = "替换时只能选择同一部番剧的视频"
-    elif any(len(item["episode_ids"]) > 1 for item in videos):
-        reason = "替换时不能合并章节，请逐集匹配"
-    else:
-        try:
-            replacement.validate_mapping(matches[0]["bangumi_id"], files)
-        except HTTPException as exc:
-            if exc.status_code >= 500:
-                raise
-            reason = str(exc.detail)
-
-    return {
-        "subscriptions": [{"bangumi_id": sub["bangumi_id"], "name": sub["name"],
-                           "count": len(histories[sub["bangumi_id"]])}
-                          for sub in matches],
-        "video_count": len(videos),
-        "overlap": overlap,
-        "disabled_reason": reason,
-    }
+    return download_options.analyze(restore_download_request(body), is_admin=is_admin)[0]
 
 
-def _prepare_request(body: dict) -> tuple[dict, dict | None]:
+def _prepare_request(body: dict) -> tuple[dict, list]:
     """Restore trusted preview data and validate the selected download."""
     if "preview_id" not in body:
         raise HTTPException(409, "preview_schema_outdated: create a canonical preview")
@@ -139,23 +97,11 @@ def _prepare_request(body: dict) -> tuple[dict, dict | None]:
             raise HTTPException(400, "资源种子路径无效")
         torrent_path = str(expected)
     files: list[dict] = body.get("files", [])
-    replace_bangumi_id = body.get("replace_bangumi_id")
-
     if not torrent_path or not Path(torrent_path).is_file():
         raise HTTPException(400, "种子文件不存在")
     if not files:
         raise HTTPException(400, "文件列表为空")
-    episodes = None
-    if replace_bangumi_id is not None:
-        try:
-            replace_bangumi_id = int(replace_bangumi_id)
-        except (TypeError, ValueError):
-            raise HTTPException(400, "无效的订阅 ID")
-        episodes = replacement.validate_mapping(replace_bangumi_id, files)
-
-    body["torrent_path"] = torrent_path
-    body["replace_bangumi_id"] = replace_bangumi_id
-    return body, episodes
+    return body, download_options.select_files(body)
 
 
 async def _build_record(
@@ -199,7 +145,7 @@ def _direct_paths(processing, tv_root, info_hash):
             raise HTTPException(422, f"下载目标超出媒体目录：{dest}")
         roots.add(root)
         # 需加工的字幕保留做种原件，避免改写下载器校验的内容。
-        if op["action"] == "copy" and (processing.get("replace_bangumi_id") is not None
+        if op["action"] == "copy" and (processing.get("owners")
                 or (config.FONTINASS_ENABLED and dest.suffix.lower() == ".ass")):
             dest = dest.parent / ".mam-subtitles" / info_hash / dest.name
         if dest in destinations:
@@ -232,26 +178,21 @@ async def submit_download(body: dict) -> dict:
 
 async def _submit_download(body: dict) -> dict:
     """选择性下载，按提交时配置直写媒体目录或完成后建立硬链接。"""
-    body, episodes = _prepare_request(body)
+    body, owners = _prepare_request(body)
     torrent_path = body["torrent_path"]
-    resource_id = body.get("resource_id")
     torrent_name = body.get("torrent_name", "")
     files: list[dict] = body.get("files", [])
     uploaded_subtitles: list[dict] = body.get("uploaded_subtitles", [])
     preview_snapshot = body["preview_snapshot"]
-    replace_bangumi_id = body.get("replace_bangumi_id")
-
     use_links = config.HARDLINK_ENABLED
     hardlink_root = config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH
 
-    from ..media.library import prepare_library
-    prepare_library(files + uploaded_subtitles, preview_snapshot, hardlink_root, replace_bangumi_id)
-
     # ── Read the full file list from the torrent ──
     try:
-        full_file_list = read_torrent_file_list(torrent_path)
+        read_torrent_file_list(torrent_path)
     except Exception as e:
-        raise HTTPException(400, f"无法读取种子文件: {e}")
+        logger.exception("读取已确认的 Torrent 文件清单失败")
+        raise HTTPException(400, f"无法读取种子文件: {e}") from e
 
     # Build a set of torrent paths that should be downloaded
     download_set: set[str] = {f["torrent_path"] for f in files}
@@ -266,23 +207,23 @@ async def _submit_download(body: dict) -> dict:
     except Exception as e:
         raise HTTPException(500, f"qBittorrent 连接失败: {e}")
 
-    old_links = set()
-    if replace_bangumi_id is not None:
-        _, old_links = await replacement.old_files(
-            client, replace_bangumi_id, episodes, compute_info_hash(torrent_path),
-        )
+    old_links = {Path(row["path"]) for row in owners}
+    if owners:
+        try:
+            await takeover.check_sources(client, owners, compute_info_hash(torrent_path))
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("提交章节替换时核验旧种子及本地文件失败：%s", body["preview_id"])
+            raise HTTPException(502, "无法核实旧种子文件，请检查下载器状态及挂载路径") from exc
+        # 单集换源沿用原有媒体位置，合并或拆分章节时使用新映射的路径。
+        root = Path(hardlink_root)
+        existing = {o["ids"][0]: Path(o["path"]) for o in owners if len(o["ids"]) == 1}
         for item in files + uploaded_subtitles:
-            if item.get("library_plan"):
-                continue
-            sort = int(item["episode_mapping"]["bangumi"]["episode_absolute"])
-            recorded = episodes.get(str(sort), {}).get("download_path")
-            if recorded and Path(recorded).is_relative_to(hardlink_root):
-                item["replacement_target"] = str(Path(recorded).relative_to(hardlink_root))
-                continue
-            sub, _, _ = resolve_episode_paths(replace_bangumi_id, sort)
-            tvdb_episode_number = sort + (sub.get("tvdb", {}).get("ep_offset") or 0)
-            rel = format_download_path(config.RSS_PATH_TEMPLATE, sub, sort=sort, tvdb_episode=tvdb_episode_number).lstrip("/")
-            item["replacement_target"] = str(Path(rel).with_suffix(Path(item["torrent_path"]).suffix))
+            if len(item["episode_ids"]) == 1 and not item.get("library_plan"):
+                path = existing.get(item["episode_ids"][0])
+                if path and path.is_relative_to(root):
+                    item["replacement_target"] = str(path.relative_to(root))
 
     # ── Derive series name for path template ──
     series_name = derive_series_name(preview_snapshot, files)
@@ -294,12 +235,11 @@ async def _submit_download(body: dict) -> dict:
         "hardlink_root": hardlink_root,
         "series_name": series_name,
         "is_bd": body.get("is_bd", False),
-        "replace_bangumi_id": replace_bangumi_id,
-        "replaced_history": episodes if replace_bangumi_id is not None else None,
+        "owners": owners,
     }
     processing = build_processing(context)
     operations = processing["files"]
-    versions.check_targets(operations, old_links, replace_bangumi_id)
+    versions.check_targets(operations, old_links, owners=owners)
     for item, op in zip(files, operations):
         if op["action"] == "hardlink":
             item["download_path"] = str(versions.target(op))
@@ -381,7 +321,7 @@ async def _submit_download(body: dict) -> dict:
     recovery.start_monitor(record, resumed=False)
 
     # Clean up the temp torrent file (already added to qBittorrent)
-    if resource_id is None:
+    if body.get("resource_id") is None:
         Path(torrent_path).unlink(missing_ok=True)
 
     return {

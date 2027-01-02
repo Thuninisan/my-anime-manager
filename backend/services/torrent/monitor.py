@@ -56,7 +56,7 @@ async def monitor_processing(info_hash: str, torrent_name: str, processing: dict
                     else:
                         install_hardlink(src, dest)
                     linked.add(dest)
-                elif src != dest:
+                elif src != dest and not processing.get("owners"):
                     copy_subtitle(info_hash, src, dest)
             except (OSError, ValueError):
                 logger.exception("Torrent 后处理失败: %s → %s", src, dest)

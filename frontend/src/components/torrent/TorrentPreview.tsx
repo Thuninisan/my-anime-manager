@@ -161,25 +161,22 @@ export default function TorrentPreview({
         preview_id: searchResult.preview_id,
         preview_revision: searchResult.revision,
         is_bd: isBd,
-        replace_bangumi_id: replaceBangumiId,
         resource_id: searchResult.resource_id,
         files,
         uploaded_subtitles: uploadedSubs,
       };
-      if (request.resource_id != null && replaceBangumiId == null) {
-        const options = await getResourceDownloadOptions(request);
-        if (options) {
-          setChoice({ request, options });
-          setDownloading(false);
-          return;
-        }
+      const options = await getResourceDownloadOptions(request);
+      if (options) {
+        setChoice({ request, options });
+        setDownloading(false);
+        return;
       }
       await startDownload(request);
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : '下载前检查失败');
       setDownloading(false);
     }
-  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, isBd, replaceBangumiId, startDownload, indexLoading]);
+  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, isBd, startDownload, indexLoading]);
 
   const torrentName: string = searchResult?.torrent_name || 'Torrent Preview';
   const success = downloadResult && !downloading;
@@ -190,9 +187,9 @@ export default function TorrentPreview({
         <ResourceDownloadDialog
           options={choice.options}
           onCancel={() => setChoice(null)}
-          onConfirm={(id) => {
+          onConfirm={(strategy) => {
             setChoice(null);
-            void startDownload({ ...choice.request, replace_bangumi_id: id });
+            void startDownload({ ...choice.request, strategy, conflict_revision: choice.options.revision });
           }}
         />
       )}

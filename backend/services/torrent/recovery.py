@@ -16,7 +16,7 @@ from ...clients.qbittorrent import get_torrents_by_hashes, login as qb_login
 from ...db import recovery as recovery_store
 from ...db import torrents as torrent_store
 from ...logging.logging_config import operation_context
-from . import replacement
+from . import replacement, takeover
 from ..workflows.execution import execution
 from ..media import fonts as fontinass, versions
 from .monitor import monitor_processing
@@ -37,6 +37,8 @@ async def _run_work(record: dict, job: recovery_store.RecoveryJob) -> None:
             await retry_metadata(processing, linked)
         required = sum(f["action"] == "hardlink" for f in processing["files"])
         success = linked is not None and len(linked) == required
+        if success and processing.get("owners"):
+            job.save(stage="takeover")
         if success and processing.get("replace_bangumi_id") is not None:
             bangumi_id = processing["replace_bangumi_id"]
             mapping = [
@@ -50,10 +52,14 @@ async def _run_work(record: dict, job: recovery_store.RecoveryJob) -> None:
             else:
                 success = await replacement.finalize(info_hash, bangumi_id, episodes, linked, required, job=job)
         job.checkpoint["media_status"] = "completed" if success else "failed"
-        if success and "is_bd" in processing:
-            job.save(stage="version_tags")
-        else:
-            job.save(stage="fontinass" if linked is not None else "finalize")
+        if job.stage != "takeover":
+            if success and "is_bd" in processing:
+                job.save(stage="version_tags")
+            else:
+                job.save(stage="fontinass" if linked is not None else "finalize")
+
+    if job.stage == "takeover":
+        await takeover.finish(job)
 
     if job.stage == "direct_replace":
         await replacement.resume_direct(job, info_hash)
@@ -133,7 +139,7 @@ async def recover_pending() -> None:
             blocked = row is not None and row.state == "blocked"
         if blocked and not config.FONTINASS_ENABLED:
             continue
-        if stage in {"direct_replace", "version_tags", "fontinass", "finalize"}:
+        if stage in {"takeover", "direct_replace", "version_tags", "fontinass", "finalize"}:
             start_monitor(record)
         else:
             download_jobs.append(record)

@@ -273,9 +273,9 @@ export default function DownloadHistoryDialog({ open, data, loading, subscriptio
               <span className="text-xs text-muted-foreground">
                 Total: {formatBytes(data.episodes.reduce((sum, e) => sum + (e.qbit?.size || 0), 0)) || '...'}
               </span>
-              {isAdmin && sub && data.episodes.length > 0 && (
+              {isAdmin && sub?.active === 0 && data.episodes.length > 0 && (
                 <button className="border border-primary text-primary px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer" onClick={() => { onClose(); navigate('/torrent', { state: { replaceBangumiId: sub.bangumi_id, replaceName: sub.name } }); }}>
-                  上传种子替换整季
+                  上传种子替换或补集
                 </button>
               )}
               <button

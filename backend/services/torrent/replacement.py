@@ -22,7 +22,9 @@ def validate_mapping(bangumi_id: int, files: list[dict]) -> dict[str, dict]:
     """Require one video for every recorded episode of this subscription."""
     from ...db.mapping_changes import ensure_idle
     ensure_idle(bangumi_id)
-    resolve_episode_paths(bangumi_id, 1)
+    sub, _, _ = resolve_episode_paths(bangumi_id, 1)
+    if sub.get("active") != 0:
+        raise HTTPException(409, "连载中的订阅不允许替换")
     episodes = data.get_all_episodes(bangumi_id)
     if not episodes:
         raise HTTPException(400, "此订阅没有可替换的下载记录")

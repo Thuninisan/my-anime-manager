@@ -44,7 +44,7 @@ def keys(path, ids):
             yield ("slot", path.parent, int(season), number)
 
 
-def check_targets(files, allowed, replacing=None, rss_sort=None):
+def check_targets(files, allowed, replacing=None, rss_sort=None, *, owners=()):
     """在添加种子前同时检查路径、章节、待处理任务和已有视频。"""
     requested = {}
     for op in files:
@@ -71,12 +71,17 @@ def check_targets(files, allowed, replacing=None, rss_sort=None):
             for op in job.checkpoint.get("batch", []):
                 check(target(op), op["episode_ids"])
         for row in session.scalars(select(DownloadEpisode).where(DownloadEpisode.download_path.is_not(None))):
+            if any(o["kind"] == "RSS" and (o["sid"], o["sort"], o["path"]) ==
+                   (row.bangumi_id, row.episode_number, row.download_path) for o in owners):
+                continue
             if row.bangumi_id == replacing and (rss_sort is None or row.episode_number == rss_sort):
                 continue
             if row.download_path:
                 check(Path(row.download_path), [row.bangumi_episode_id])
     for op, pending in media_operations():
         path = target(op)
+        if not pending and path in allowed and any(o["kind"] == "Torrent" and o["path"] == str(path) for o in owners):
+            continue
         ids = op.get("episode_ids", [])
         if any(key in requested for key in keys(path, ids)) and (pending or path.is_file()):
             check(path, ids)

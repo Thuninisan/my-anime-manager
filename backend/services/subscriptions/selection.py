@@ -66,7 +66,9 @@ async def fetch_passed_items(
             downloaded_sorts.add(int(ep_sort_str))
         except (ValueError, TypeError):
             pass
-    covered: set[int] = set(downloaded_sorts)
+    from ...db.torrents import regular_sorts
+    managed = regular_sorts(bangumi_id)
+    covered = downloaded_sorts | managed
     seen_in_batch: set[int] = set()  # intra-batch dedup only
 
     # ── Log initial range state ──
@@ -126,6 +128,9 @@ async def fetch_passed_items(
             if sort < bgm_sortrange[0] or sort > bgm_sortrange[1]:
                 log_skip(item, f"映射集数 {sort} 不在 Bangumi 范围 {bgm_sortrange} 内 (offset={rss_offset})")
                 continue  # outside expected range, skip
+        if sort in managed:
+            log_skip(item, f"集数 {sort} 已由 Torrent 入库")
+            continue
         item["sort"] = sort
 
         # ── Intra-batch duplicate filter ──

@@ -91,11 +91,15 @@ class RecoveryJob:
     def save(self, *, stage: str | None = None):
         next_stage = stage or self.stage
         with new_session() as session, session.begin():
-            result = session.execute(update(WorkflowRecovery).where(*self._owned()).values(
-                checkpoint=deepcopy(self.checkpoint), stage=next_stage,
-                revision=self.revision + 1, updated_at=now(), lease_expires_at=lease_deadline()))
-            if result.rowcount != 1:
-                raise LostLease("workflow_lease_lost")
+            self.save_in_session(session, next_stage)
+
+    def save_in_session(self, session, next_stage):
+        """允许资源归属和恢复阶段在同一事务中切换。"""
+        result = session.execute(update(WorkflowRecovery).where(*self._owned()).values(
+            checkpoint=deepcopy(self.checkpoint), stage=next_stage,
+            revision=self.revision + 1, updated_at=now(), lease_expires_at=lease_deadline()))
+        if result.rowcount != 1:
+            raise LostLease("workflow_lease_lost")
         self.revision += 1
         self.stage = next_stage
         logger.debug("workflow.checkpoint.saved workflow=%s type=%s business_key=%s stage=%s revision=%d",

@@ -269,7 +269,7 @@ def resource_download_options(body: dict, account=Depends(current)):
 @router.post("/api/torrent/download")
 async def torrent_download(body: dict, account=Depends(current)):
     """选择性下载，按提交时配置直写媒体目录或完成后建立硬链接。"""
-    if body.get("replace_bangumi_id") is not None:
+    if body.get("strategy") == "replace":
         admin(account)
     return await submission.submit_download(body)
 

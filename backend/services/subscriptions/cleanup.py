@@ -79,6 +79,8 @@ def ownership(bangumi_id, retained_episodes=None, *, replacement_hash=None):
         replacement_found = False
         for job in session.scalars(select(WorkflowRecovery).where(WorkflowRecovery.workflow_type == "torrent_processing")):
             processing = job.checkpoint.get("processing") or {}
+            if any(o["sid"] == bangumi_id and o["kind"] == "RSS" for o in processing.get("owners", [])):
+                raise ValueError("当前订阅正在进行章节替换，请等待完成后再修改映射")
             if processing.get("replace_bangumi_id") == bangumi_id:
                 if replacement_hash and job.business_key == replacement_hash:
                     # 当前任务的历史快照指向待清理的旧文件，只保护新目标及其元数据。

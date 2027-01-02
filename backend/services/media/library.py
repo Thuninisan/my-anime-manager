@@ -117,7 +117,7 @@ async def write_plan(plan, *, overwrite=False, metadata_ctx=None):
                          file_stem=plan["stem"], preserve_file_stem=True, episode_ids=plan["ids"], overwrite=overwrite)
 
 
-def prepare_library(files, snapshot, root, replacement):
+def prepare_library(files, snapshot, root):
     reserved = set()
     for item in files:
         sid = item["episode_mapping"]["bangumi"]["subject_id"]
@@ -125,8 +125,6 @@ def prepare_library(files, snapshot, root, replacement):
         plan = library_plan(item, directory, snapshot["episode_metadata"], root)
         if not plan:
             continue
-        if replacement and len(plan["ids"]) > 1:
-            raise HTTPException(422, "版本替换必须逐集对应订阅记录，不能合并章节")
         item["library_plan"] = plan
         if not item.get("is_subtitle"):
             key = (plan["folder"], plan["stem"])

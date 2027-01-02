@@ -110,16 +110,24 @@ export interface DownloadRequest {
   preview_revision: number;
   resource_id?: number;
   is_bd: boolean;
-  replace_bangumi_id?: number;
+  strategy?: 'replace' | 'fill';
+  conflict_revision?: string;
   files: DownloadFileEntry[];
   uploaded_subtitles: UploadedSubEntry[];
 }
 
+interface DownloadStrategy {
+  count: number;
+  size: number;
+  replaced: number;
+  error: string | null;
+}
+
 export interface ResourceDownloadOptions {
-  subscriptions: { bangumi_id: number; name: string; count: number }[];
-  video_count: number;
-  overlap: boolean;
-  disabled_reason: string | null;
+  groups: { name: string; sources: string[]; added: number; overlap: number; protected: number }[];
+  revision: string;
+  replace: DownloadStrategy;
+  fill: DownloadStrategy;
 }
 
 export function getResourceDownloadOptions(payload: DownloadRequest) {

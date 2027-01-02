@@ -88,7 +88,7 @@ def read_torrent_file_list(torrent_path: str) -> list[dict]:
     downstream ``parse_qbit_file_list()`` works unchanged.
 
     Returns:
-        List of ``{"name": str}`` dicts — one per file in the torrent.
+        List of ``{"name": str, "size": int}`` dicts — one per file in the torrent.
         Paths use forward slashes and include the torrent's top-level
         directory name (matching qBittorrent's internal representation).
     """
@@ -112,11 +112,11 @@ def read_torrent_file_list(torrent_path: str) -> list[dict]:
             # Build the full path: top_name/subdir/.../filename
             segments = [top_name] + [_b2s(p) for p in path_parts if isinstance(p, bytes)]
             full_path = "/".join(segments)
-            files.append({"name": full_path})
+            files.append({"name": full_path, "size": f.get("length", 0)})
     else:
         # Single-file torrent
         name = _b2s(info.get("name", b"unknown"))
-        files.append({"name": name})
+        files.append({"name": name, "size": info.get("length", 0)})
 
     return files
 

@@ -141,3 +141,22 @@ def finish_torrent(info_hash: str, status: str, *, job: recovery.RecoveryJob,
         card.updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
         if not keep_recovery:
             job.delete(session)
+
+
+def regular_sorts(bangumi_id: int) -> set[int]:
+    """只把已确认入库且文件仍然有效的正篇计入订阅进度。"""
+    from pathlib import Path
+    result = set()
+    for op, pending in media_operations():
+        if pending or not op.get("regular_sorts"):
+            continue
+        ref = op["episode_mapping_snapshot"]["episode_mapping"]["bangumi"]
+        if ref["subject_id"] != bangumi_id:
+            continue
+        try:
+            stat = Path(op["target_path"]).stat()
+        except FileNotFoundError:
+            continue
+        if op.get("media_identity") == [stat.st_dev, stat.st_ino]:
+            result.update(op["regular_sorts"])
+    return result

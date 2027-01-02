@@ -99,7 +99,7 @@ export default function TorrentPage() {
 
   return (
     <>
-      {replacement?.replaceBangumiId && <div className="mb-4 rounded-lg border border-primary p-4 text-sm">正在替换 {replacement.replaceName || replacement.replaceBangumiId} 的 RSS 文件。请上传种子，并逐集确认映射。</div>}
+      {replacement?.replaceBangumiId && <div className="mb-4 rounded-lg border border-primary p-4 text-sm">为 {replacement.replaceName || replacement.replaceBangumiId} 上传种子。确认映射后，可统一选择覆盖或补集。</div>}
       {resourceLoading && <p role="status" className="mb-4 rounded-lg border border-border p-4 text-sm">正在解析资源种子…</p>}
       {/* Upload dropzone — always visible, dimmed when overlay is open */}
       <div className={showOverlay || resourceLoading ? 'opacity-40 pointer-events-none select-none' : ''}>

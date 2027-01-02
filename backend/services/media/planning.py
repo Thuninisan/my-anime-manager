@@ -28,7 +28,7 @@ def build_processing(context: dict) -> dict:
             suffix = subtitle_suffix(item, suffix)
         if plan := item.get("library_plan"):
             target = Path(plan["folder"]) / (plan["stem"] + suffix)
-            if context.get("replace_bangumi_id") and not is_subtitle:
+            if context.get("owners") and not is_subtitle:
                 target = target.with_name(target.name + ".mam-bd-pending")
             return target
         sub = subscription_path_context(item, context.get("series_name", ""))
@@ -41,7 +41,7 @@ def build_processing(context: dict) -> dict:
         if (".." in relative.parts or len(relative.parts) < 3 or relative.is_absolute()
                 or not target.resolve().is_relative_to(root.resolve())):
             raise HTTPException(422, "番剧模板须包含作品、季和文件名，且不能超出媒体目录")
-        if item.get("replacement_target") and not is_subtitle:
+        if context.get("owners") and not is_subtitle:
             target = target.with_name(target.name + ".mam-bd-pending")
         return target
 
@@ -59,6 +59,7 @@ def build_processing(context: dict) -> dict:
         if not is_subtitle and item.get("resource_identity") is not None:
             operation["resource_identity"] = item["resource_identity"]
         if not is_subtitle:
+            operation["regular_sorts"] = item.get("regular_sorts", [])
             operation["is_bd"] = context["is_bd"]
             operation["library_type"] = (item.get("library_plan") or {}).get("library_type", "tv")
             operation["episode_ids"] = item.get("episode_ids", [])
@@ -76,8 +77,7 @@ def build_processing(context: dict) -> dict:
     return {
         "is_bd": context["is_bd"],
         "mode": "movie" if kinds == {"movie"} else "tv",
-        "replace_bangumi_id": context.get("replace_bangumi_id"),
-        "replaced_history": context.get("replaced_history"),
+        "owners": context.get("owners", []),
         "files": operations,
     }
 
