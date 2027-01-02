@@ -275,7 +275,7 @@ export default function DownloadHistoryDialog({ open, data, loading, subscriptio
               </span>
               {isAdmin && sub && data.episodes.length > 0 && (
                 <button className="border border-primary text-primary px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer" onClick={() => { onClose(); navigate('/torrent', { state: { replaceBangumiId: sub.bangumi_id, replaceName: sub.name } }); }}>
-                  上传 BD 种子替换整季
+                  上传种子替换整季
                 </button>
               )}
               <button

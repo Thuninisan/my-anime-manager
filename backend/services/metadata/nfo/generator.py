@@ -422,6 +422,7 @@ async def batch_nfo_generator(
             "resolved": resolved,
             "season_dir": str(season_dir),
             "file_stem": file_stem,
+            "exact_stem": bool(ep.get("download_path")),
             "has_thumb": bool(still),
             "thumb_metadata_complete": all(candidates.get(provider) for provider in ("tmdb", "tvdb")
                                            if mapping[provider]["series_id"] is not None),
@@ -472,7 +473,7 @@ async def batch_nfo_generator(
             bangumi_subject_name=rec["bgm_subject_name"],
             thumb_path=Path(thumb_path).name if thumb_path else "",
             output_dir=rec["season_dir"], file_stem=rec["file_stem"], overwrite=overwrite,
-            preserve_file_stem=refresh_results is not None,
+            preserve_file_stem=refresh_results is not None or rec["exact_stem"],
         )
         nfo_count += int(bool(written) and (overwrite or not episode_nfo_exists))
 

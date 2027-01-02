@@ -26,7 +26,7 @@ from ...clients.qbittorrent import (
 from ...db import torrents as torrent_store
 from ...utils.torrent_file_reader import read_torrent_file_list
 from ...utils.torrent_hash import compute_info_hash
-from . import replacement as bd_replacement
+from . import replacement
 from ..metadata import posters as rss_poster
 from ..subscriptions.paths import resolve_episode_paths
 from ..media.paths import format_download_path
@@ -34,6 +34,7 @@ from . import recovery
 from .metadata import pre_generate_nfo
 from ..media.planning import build_processing
 from .preview import derive_series_name
+from ..media import versions
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,12 @@ def resource_download_options(body: dict, *, is_admin: bool) -> dict | None:
     if not matches:
         return None
 
+    histories = {sub["bangumi_id"]: data.get_all_episodes(sub["bangumi_id"]) for sub in matches}
+    overlap = any(
+        str(int(ref["episode_absolute"])) in histories.get(ref["subject_id"], {})
+        for item in videos
+        if (ref := item["episode_mapping"]["bangumi"])["episode_absolute"] is not None
+    )
     reason = None
     if not is_admin:
         reason = "仅管理员可替换 RSS 资源"
@@ -92,7 +99,7 @@ def resource_download_options(body: dict, *, is_admin: bool) -> dict | None:
         reason = "替换时不能合并章节，请逐集匹配"
     else:
         try:
-            bd_replacement.validate_mapping(matches[0]["bangumi_id"], files)
+            replacement.validate_mapping(matches[0]["bangumi_id"], files)
         except HTTPException as exc:
             if exc.status_code >= 500:
                 raise
@@ -100,9 +107,10 @@ def resource_download_options(body: dict, *, is_admin: bool) -> dict | None:
 
     return {
         "subscriptions": [{"bangumi_id": sub["bangumi_id"], "name": sub["name"],
-                           "count": len(data.get_all_episodes(sub["bangumi_id"]))}
+                           "count": len(histories[sub["bangumi_id"]])}
                           for sub in matches],
         "video_count": len(videos),
+        "overlap": overlap,
         "disabled_reason": reason,
     }
 
@@ -140,7 +148,7 @@ def _prepare_request(body: dict) -> tuple[dict, dict | None]:
             replace_bangumi_id = int(replace_bangumi_id)
         except (TypeError, ValueError):
             raise HTTPException(400, "无效的订阅 ID")
-        episodes = bd_replacement.validate_mapping(replace_bangumi_id, files)
+        episodes = replacement.validate_mapping(replace_bangumi_id, files)
 
     body["torrent_path"] = torrent_path
     body["replace_bangumi_id"] = replace_bangumi_id
@@ -169,17 +177,23 @@ async def _build_record(
         "video_codec": video_codec,
         "bangumi_ids": bangumi_ids,
     }
+    record["is_bd"] = processing["is_bd"]
     record["processing"] = processing
     return record
 
 
 async def submit_download(body: dict) -> dict:
+    async with versions.submission_lock:
+        return await _submit_download(body)
+
+
+async def _submit_download(body: dict) -> dict:
     """Add a torrent to qBittorrent with selective file download.
 
     Only the files listed in *files* (and their matching subtitles) are
     downloaded.  After the download completes a background task creates
     hardlinks for video files and copies subtitle files into the configured
-    ``TORRENT_HARDLINK_PATH`` directory.
+    ``RSS_DOWNLOAD_PATH`` directory.
 
     The immutable canonical preview snapshot supplies NFO
     files and images generated **before** the torrent is resumed,
@@ -195,7 +209,7 @@ async def submit_download(body: dict) -> dict:
     replace_bangumi_id = body.get("replace_bangumi_id")
 
     download_path = config.TORRENT_DOWNLOAD_PATH  # qBittorrent 下载暂存目录
-    hardlink_root = (config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH) if replace_bangumi_id is not None else config.TORRENT_HARDLINK_PATH
+    hardlink_root = config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH
 
     from ..media.library import prepare_library
     prepare_library(files + uploaded_subtitles, preview_snapshot, hardlink_root, replace_bangumi_id)
@@ -219,25 +233,53 @@ async def submit_download(body: dict) -> dict:
     except Exception as e:
         raise HTTPException(500, f"qBittorrent 连接失败: {e}")
 
+    old_links = set()
     if replace_bangumi_id is not None:
-        await bd_replacement.old_files(
+        _, old_links = await replacement.old_files(
             client, replace_bangumi_id, episodes, compute_info_hash(torrent_path),
         )
-        for item in files:
-            if item.get("is_subtitle"):
+        for item in files + uploaded_subtitles:
+            if item.get("library_plan"):
                 continue
             sort = int(item["episode_mapping"]["bangumi"]["episode_absolute"])
+            recorded = episodes.get(str(sort), {}).get("download_path")
+            if recorded and Path(recorded).is_relative_to(hardlink_root):
+                item["replacement_target"] = str(Path(recorded).relative_to(hardlink_root))
+                continue
             sub, _, _ = resolve_episode_paths(replace_bangumi_id, sort)
             tvdb_episode_number = sort + (sub.get("tvdb", {}).get("ep_offset") or 0)
             rel = format_download_path(config.RSS_PATH_TEMPLATE, sub, sort=sort, tvdb_episode=tvdb_episode_number).lstrip("/")
             item["replacement_target"] = str(Path(rel).with_suffix(Path(item["torrent_path"]).suffix))
 
+    # ── Derive series name for path template ──
+    series_name = derive_series_name(preview_snapshot, files)
+
+    context = {
+        "torrent_name": torrent_name,
+        "files": files,
+        "uploaded_subtitles": uploaded_subtitles,
+        "hardlink_root": hardlink_root,
+        "series_name": series_name,
+        "is_bd": body.get("is_bd", False),
+        "replace_bangumi_id": replace_bangumi_id,
+        "replaced_history": episodes if replace_bangumi_id is not None else None,
+    }
+    processing = build_processing(context)
+    operations = processing["files"]
+    versions.check_targets(operations, old_links, replace_bangumi_id)
+    for item, op in zip(files, operations):
+        if op["action"] == "hardlink":
+            item["download_path"] = str(versions.target(op))
     # ── Add torrent (paused) ──
     try:
-        info_hash = await add_torrent(client, torrent_path, download_path, torrent_name)
+        submission = {}
+        info_hash = await add_torrent(client, torrent_path, download_path, torrent_name, submission_result=submission)
         logger.info("种子已添加 [%s]: hash=%s", torrent_name, info_hash[:12])
     except Exception as e:
         raise HTTPException(500, f"添加种子失败: {e}")
+
+    if not submission["created_new"]:
+        raise HTTPException(409, "该种子已在 qBittorrent 中，未修改已有下载任务")
 
     # ── Set file priorities: 1 for files we want, 0 for the rest ──
     try:
@@ -262,29 +304,16 @@ async def submit_download(body: dict) -> dict:
     except Exception as e:
         logger.warning("设置文件优先级失败 (将继续下载所有文件): %s", e)
 
-    # ── Derive series name for path template ──
-    series_name = derive_series_name(preview_snapshot, files)
-
     # ── Generate NFO + images BEFORE resuming (if metadata provided) ──
     nfo_generated = await pre_generate_nfo(
         preview_snapshot, files, torrent_name, hardlink_root, series_name,
     )
 
-    context = {
-        "torrent_name": torrent_name,
-        "files": files,
-        "uploaded_subtitles": uploaded_subtitles,
-        "hardlink_root": hardlink_root,
-        "series_name": series_name,
-        "skip_nfo": nfo_generated,
-        "replace_bangumi_id": replace_bangumi_id,
-        "replaced_history": episodes if replace_bangumi_id is not None else None,
-    }
-    try:
-        processing = build_processing(context)
-    except Exception as e:
-        logger.exception("创建 Torrent 后处理计划失败: %s", torrent_name)
-        raise HTTPException(500, f"无法创建后处理计划: {e}")
+    for item, op in zip(files, operations):
+        if item.get("retry_plan"):
+            op["retry_plan"] = item["retry_plan"]
+        elif not nfo_generated and op["action"] == "hardlink" and not item.get("library_plan"):
+            op["retry_series"] = series_name
 
     # ── Resume download ──
     try:

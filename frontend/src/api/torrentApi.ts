@@ -16,12 +16,22 @@ export async function previewRssTorrent(url: string) {
 }
 
 export interface TorrentCollectionCard {
+  is_bd: boolean | null;
+  editable: boolean;
   card_key: string;
   bangumi_id: number | null;
   title_cn: string;
   poster_url: string;
   tags: string[];
   info_hash: string;
+}
+
+export function updateTorrentVersion(hash: string, isBd: boolean) {
+  return apiFetch(`${API_BASE}/torrent/collections/${encodeURIComponent(hash)}/version`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_bd: isBd }),
+  });
 }
 
 export async function getTorrentCollections(): Promise<TorrentCollectionCard[]> {
@@ -99,6 +109,7 @@ export interface DownloadRequest {
   preview_id: string;
   preview_revision: number;
   resource_id?: number;
+  is_bd: boolean;
   replace_bangumi_id?: number;
   files: DownloadFileEntry[];
   uploaded_subtitles: UploadedSubEntry[];
@@ -107,6 +118,7 @@ export interface DownloadRequest {
 export interface ResourceDownloadOptions {
   subscriptions: { bangumi_id: number; name: string; count: number }[];
   video_count: number;
+  overlap: boolean;
   disabled_reason: string | null;
 }
 

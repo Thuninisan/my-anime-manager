@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import StrictBool
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 
 from .routes_auth import admin, current
@@ -18,6 +19,13 @@ from ..utils.paths import SUBTITLE_DIR
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.patch("/api/torrent/collections/{info_hash}/version", dependencies=[Depends(admin)])
+async def edit_version(info_hash: str, is_bd: StrictBool = Body(embed=True)):
+    from ..services.media.versions import edit_version as update
+    update(info_hash, is_bd)
+    return {"ok": True}
 
 
 @router.get("/api/torrent/collections")
@@ -265,7 +273,7 @@ async def torrent_download(body: dict, account=Depends(current)):
     Only the files listed in *files* (and their matching subtitles) are
     downloaded.  After the download completes a background task creates
     hardlinks for video files and copies subtitle files into the configured
-    ``TORRENT_HARDLINK_PATH`` directory.
+    ``RSS_DOWNLOAD_PATH`` directory.
 
     The immutable canonical preview snapshot supplies NFO
     files and images generated **before** the torrent is resumed,

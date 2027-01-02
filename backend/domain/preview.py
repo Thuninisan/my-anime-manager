@@ -78,6 +78,7 @@ class PreviewDownloadRequest(TypedDict):
     files: list[PreviewDownloadFile]
     uploaded_subtitles: NotRequired[list[PreviewUploadedSubtitle]]
     resource_id: NotRequired[int]
+    is_bd: NotRequired[bool]
     replace_bangumi_id: NotRequired[int]
 
 

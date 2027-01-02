@@ -1,20 +1,24 @@
-"""Finalize a manually supplied BD torrent after every selected video is linked."""
+"""Finalize a manually supplied torrent after every selected video is linked."""
 
+import errno
 import logging
 import os
 from pathlib import Path
 
 from fastapi import HTTPException
 
-from backend import data
-from ...clients.qbittorrent import delete_torrent, get_torrent_files, get_torrents_by_hashes
+from ... import config, data
+from ...db.download_history import finish_source_removal
+from ..subscriptions import cleanup
+from ..media.versions import check_siblings
+from ...clients.qbittorrent import get_torrent_files, get_torrents_by_hashes, login as qb_login
 from ..subscriptions.paths import resolve_episode_paths
 
 logger = logging.getLogger(__name__)
 
 
 def validate_mapping(bangumi_id: int, files: list[dict]) -> dict[str, dict]:
-    """Require one BD video for every recorded episode of this subscription."""
+    """Require one video for every recorded episode of this subscription."""
     from ...db.mapping_changes import ensure_idle
     ensure_idle(bangumi_id)
     resolve_episode_paths(bangumi_id, 1)
@@ -24,19 +28,19 @@ def validate_mapping(bangumi_id: int, files: list[dict]) -> dict[str, dict]:
     expected = {int(sort) for sort in episodes}
     mapped = [int(f["episode_mapping"]["bangumi"]["episode_absolute"] or 0) for f in files if not f.get("is_subtitle")]
     if any(int(f["episode_mapping"]["bangumi"]["subject_id"] or 0) != bangumi_id for f in files):
-        raise HTTPException(400, "BD 文件包含其他 Bangumi 条目的映射")
+        raise HTTPException(400, "新文件包含其他 Bangumi 条目的映射")
     if len(mapped) != len(set(mapped)) or set(mapped) != expected:
-        raise HTTPException(400, "BD 视频必须逐集覆盖全部 RSS 下载记录，且不能重复映射")
+        raise HTTPException(400, "新视频必须逐集覆盖全部 RSS 下载记录，且不能重复映射")
     if any(not ep.get("info_hash") for ep in episodes.values()):
         raise HTTPException(400, "部分 RSS 下载记录没有种子哈希，无法安全清理")
     return episodes
 
 
 async def old_files(qb, bangumi_id: int, episodes: dict[str, dict], new_hash: str) -> tuple[list[str], set[Path]]:
-    """Find old qBittorrent data and its media hardlinks before BD linking."""
+    """Find old qBittorrent data and its media hardlinks before linking."""
     hashes = sorted({str(ep["info_hash"]) for ep in episodes.values()})
     if new_hash in hashes:
-        raise HTTPException(400, "BD 种子与现有 RSS 种子相同")
+        raise HTTPException(400, "新种子与现有 RSS 种子相同")
     torrents = await get_torrents_by_hashes(qb, hashes)
     if set(torrents) != set(hashes):
         raise HTTPException(400, "部分 RSS 种子已不在 qBittorrent 中")
@@ -63,39 +67,66 @@ async def old_files(qb, bangumi_id: int, episodes: dict[str, dict], new_hash: st
     return hashes, links
 
 
-async def finalize(qb, bangumi_id: int, expected: dict[str, dict], hashes: list[str], old_links: set[Path], linked: set[Path] | None, required: int) -> bool:
-    """Keep RSS state intact unless all BD videos were linked successfully."""
-    if linked is None or len(linked) != required:
-        logger.error("BD 替换未完成: bangumi=%s linked=%s required=%s", bangumi_id, len(linked or ()), required)
-        return False
-    if any(not path.is_file() for path in linked):
-        logger.error("BD 临时硬链接缺失: bangumi=%s", bangumi_id)
-        return False
-    if data.get_all_episodes(bangumi_id) != expected:
-        logger.error("BD 替换期间 RSS 历史已变化: bangumi=%s", bangumi_id)
-        return False
-    for h in hashes:
+def prune_empty_directories(media_paths: set[Path]) -> None:
+    """仅尝试移除旧番剧的空季目录和作品目录，不向上删除媒体库。"""
+    root = Path(config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH)
+    folders = set()
+    for path in media_paths:
+        if path.is_relative_to(root) and len(path.relative_to(root).parts) >= 3:
+            folders.update((path.parent, path.parent.parent))
+    for folder in sorted(folders, key=lambda path: len(path.parts), reverse=True):
         try:
-            await delete_torrent(qb, h, delete_files=True)
-        except Exception:
-            logger.exception("删除旧 RSS 种子失败: %s", h)
+            cleanup.safe_path(folder).rmdir()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                logger.warning("版本替换后无法移除旧目录 %s: %s", folder, exc)
+
+
+async def finalize(info_hash: str, bangumi_id: int, expected: dict[str, dict],
+                   linked: set[Path] | None, required: int) -> bool:
+    """新视频就绪后复用 RSS 清理流程，最后安装硬链接并移除订阅。"""
+    from ..subscriptions.source_removal import locked_subscription
+
+    if not linked or len(linked) != required:
+        logger.error("版本替换未完成: bangumi=%s linked=%s required=%s", bangumi_id, len(linked or ()), required)
+        return False
+    async with locked_subscription(bangumi_id):
+        if data.get_all_episodes(bangumi_id) != expected:
+            logger.error("版本替换期间 RSS 历史已变化: bangumi=%s", bangumi_id)
             return False
-    final_paths = {path.with_name(path.name.removesuffix(".mam-bd-pending")) for path in linked}
-    for path in linked:
-        if not path.name.endswith(".mam-bd-pending"):
-            logger.error("BD 临时路径无效: %s", path)
-            return False
-        try:
-            os.replace(path, path.with_name(path.name.removesuffix(".mam-bd-pending")))
-        except OSError:
-            logger.exception("安装 BD 硬链接失败: %s", path)
-            return False
-    for path in old_links - final_paths:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            logger.exception("删除旧 RSS 硬链接失败: %s", path)
-            return False
-    data.clear_download_history(bangumi_id)
-    data.remove_subscription(bangumi_id)
-    return True
+        client = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
+        _, old_links = await old_files(client, bangumi_id, expected, info_hash)
+        # 历史记录可能缺少实际路径，补入按旧种子文件识别出的媒体硬链接。
+        media_paths = {cleanup.safe_path(row["download_path"]) for row in expected.values() if row.get("download_path")}
+        for media in media_paths - old_links:
+            if cleanup.identity(media):
+                raise ValueError(f"RSS 记录与旧种子文件不一致，停止清理：{media}")
+        episodes = dict(expected)
+        for path in old_links - media_paths:
+            if path.suffix.lower() in cleanup.MEDIA:
+                episodes[str(path)] = {"download_path": str(path)}
+                media_paths.add(path)
+        plan = await cleanup.plan(bangumi_id, {"episodes": episodes}, replacement_hash=info_hash)
+        for warning in plan["warnings"]:
+            logger.info("版本替换清理: bangumi=%s %s", bangumi_id, warning)
+        targets = {}
+        for path in linked:
+            if not path.name.endswith(".mam-bd-pending") or not cleanup.identity(path):
+                raise ValueError(f"替换临时硬链接缺失或路径无效：{path}")
+            target = path.with_name(path.name.removesuffix(".mam-bd-pending"))
+            if cleanup.identity(target) and target not in old_links:
+                raise ValueError(f"替换目标已有非本订阅文件：{target}")
+            check_siblings(target, old_links)
+            targets[path] = target
+        planned = {Path(item["path"]) for item in plan["files"]}
+        if any(target not in planned and cleanup.identity(target) for target in targets.values()):
+            raise ValueError("替换目标与受保护的媒体文件重叠，停止替换")
+        task = {"bangumi_id": bangumi_id, "replacement_hash": info_hash, "plan": plan, "results": []}
+        await cleanup.execute(task, lambda _: None)
+        for path, target in targets.items():
+            os.replace(path, target)
+        prune_empty_directories(media_paths)
+        finish_source_removal(bangumi_id, "primary", expected, last_source=True)
+        return True

@@ -22,7 +22,7 @@ async def pre_generate_nfo(preview_snapshot, files, torrent_name, hardlink_root,
                 logger.exception("预生成 NFO 失败，整理时重试 %s/%s", plan["folder"], plan["stem"])
                 item["retry_plan"] = plan
         else:
-            nfo_episodes.append({"episode_mapping": item["episode_mapping"]})
+            nfo_episodes.append({"episode_mapping": item["episode_mapping"], "download_path": item["download_path"]})
     if not nfo_episodes:
         return True
     try:

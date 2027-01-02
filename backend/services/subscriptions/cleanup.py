@@ -1,6 +1,7 @@
 """按已记录的文件归属清理旧订阅，不递归删除作品目录。"""
 
 import asyncio
+import logging
 from pathlib import Path
 
 from sqlalchemy import select
@@ -26,7 +27,7 @@ def safe_path(value):
     return path
 
 
-def ownership(bangumi_id, retained_episodes=None):
+def ownership(bangumi_id, retained_episodes=None, *, replacement_hash=None):
     with new_session() as session:
         rows = list(session.scalars(select(DownloadEpisode).where(DownloadEpisode.bangumi_id != bangumi_id)))
         paths = {str(Path(row.download_path)) for row in rows if row.download_path}
@@ -52,10 +53,24 @@ def ownership(bangumi_id, retained_episodes=None):
             if card.completion_snapshot_json:
                 import json
                 collect(json.loads(card.completion_snapshot_json))
+        replacement_found = False
         for job in session.scalars(select(WorkflowRecovery).where(WorkflowRecovery.workflow_type == "torrent_processing")):
-            if (job.checkpoint.get("processing") or {}).get("replace_bangumi_id") == bangumi_id:
-                raise ValueError("当前订阅正在进行 BD 替换，请等待完成后再修改映射")
+            processing = job.checkpoint.get("processing") or {}
+            if processing.get("replace_bangumi_id") == bangumi_id:
+                if replacement_hash and job.business_key == replacement_hash:
+                    # 当前任务的历史快照指向待清理的旧文件，只保护新目标及其元数据。
+                    replacement_found = True
+                    collect(processing["files"])
+                    for operation in processing["files"]:
+                        if operation["action"] == "hardlink":
+                            target = Path(operation["target_path"].removesuffix(".mam-bd-pending"))
+                            paths.update(str(p) for p in sidecars(target) if p.suffix.lower() == ".nfo"
+                                         or p.suffix.lower() in IMAGES)
+                    continue
+                raise ValueError("当前订阅正在进行版本替换，请等待完成后再修改映射")
             collect(job.checkpoint)
+        if replacement_hash and not replacement_found:
+            raise ValueError("未找到当前版本替换任务，停止清理")
     for row in (retained_episodes or {}).values():
         if row.get("download_path"):
             media = Path(row["download_path"])
@@ -119,12 +134,23 @@ def identity(path):
     return [stat.st_dev, stat.st_ino]
 
 
-async def plan(bangumi_id, snapshot, *, retained_episodes=None, include_series_metadata=True):
-    protected, protected_hashes = ownership(bangumi_id, retained_episodes)
+async def plan(bangumi_id, snapshot, *, retained_episodes=None, include_series_metadata=True, replacement_hash=None):
+    protected, protected_hashes = ownership(bangumi_id, retained_episodes, replacement_hash=replacement_hash)
     files, warnings, torrents = set(), [], []
     hashes = sorted({row["info_hash"].lower() for row in snapshot["episodes"].values() if row.get("info_hash")})
     if any(value in protected_hashes for value in hashes):
         raise ValueError("旧订阅的种子也被其他下载记录或 Torrent 合集使用，不能自动清理")
+    if replacement_hash:
+        # 手动入库的其他季或视频可能没有数据库记录，也应保留共用元数据。
+        media_paths = {safe_path(row["download_path"]) for row in snapshot["episodes"].values()
+                       if row.get("download_path")}
+        seasons = {path.parent for path in media_paths}
+        for folder in seasons | {season.parent for season in seasons}:
+            if folder.is_dir():
+                for entry in folder.iterdir():
+                    if (entry.is_dir() and entry not in seasons) or (
+                            entry.suffix.lower() in MEDIA and entry not in media_paths):
+                        protected.add(str(entry))
     for row in snapshot["episodes"].values():
         if row.get("download_path"):
             media = safe_path(row["download_path"])
@@ -188,7 +214,8 @@ async def plan(bangumi_id, snapshot, *, retained_episodes=None, include_series_m
 async def execute(task, persist):
     plan = task["plan"]
     retained = task.get("retained_episodes")
-    protected, protected_hashes = ownership(task["bangumi_id"], retained)
+    replacement_hash = task.get("replacement_hash")
+    protected, protected_hashes = ownership(task["bangumi_id"], retained, replacement_hash=replacement_hash)
     for torrent in plan["torrents"]:
         if torrent["hash"] in protected_hashes:
             raise ValueError("种子在预览后被其他记录使用，停止删除")
@@ -207,7 +234,7 @@ async def execute(task, persist):
             info_hash = torrent["hash"]
             if info_hash in task.get("deleted_hashes", []):
                 continue
-            current_paths, current_hashes = ownership(task["bangumi_id"], retained)
+            current_paths, current_hashes = ownership(task["bangumi_id"], retained, replacement_hash=replacement_hash)
             if info_hash in current_hashes or any(shared(path, current_paths) for path in torrent["files"]):
                 raise ValueError("旧种子或文件已被其他记录使用，停止清理")
             current = await qb.get_torrents_by_hashes(client, [info_hash], raise_on_error=True)
@@ -217,7 +244,9 @@ async def execute(task, persist):
                 actual = sorted(str(safe_path(str(root / item["name"]))) for item in listed)
                 if actual != sorted(torrent["files"]):
                     raise ValueError("种子文件清单在预览后发生变化，停止删除")
-                await qb.delete_torrent(client, info_hash, delete_files=torrent.get("delete_files", True))
+                # 新版本可能复用原视频路径，避免下载器异步删除刚安装的新硬链接。
+                delete_files = not replacement_hash and torrent.get("delete_files", True)
+                await qb.delete_torrent(client, info_hash, delete_files=delete_files)
                 for _ in range(20):
                     if not await qb.get_torrents_by_hashes(client, [info_hash], raise_on_error=True):
                         break
@@ -230,7 +259,7 @@ async def execute(task, persist):
     for item in plan["files"]:
         path = safe_path(item["path"])
         try:
-            current_paths, _ = ownership(task["bangumi_id"], retained)
+            current_paths, _ = ownership(task["bangumi_id"], retained, replacement_hash=replacement_hash)
             if shared(path, current_paths):
                 raise ValueError("文件已被其他记录使用，停止清理")
             current = identity(path)
@@ -243,3 +272,12 @@ async def execute(task, persist):
             persist(task)
             raise
         persist(task)
+    if not replacement_hash:
+        from ..media.versions import refresh_show
+        for show in {Path(item["path"]).parent.parent for item in plan["files"]
+                     if Path(item["path"]).suffix.lower() in MEDIA}:
+            if (show / "tvshow.nfo").is_file():
+                try:
+                    refresh_show(show)
+                except Exception:
+                    logging.getLogger(__name__).exception("订阅清理后更新版本标签失败：%s", show)

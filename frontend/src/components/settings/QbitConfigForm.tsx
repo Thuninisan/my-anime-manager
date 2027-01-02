@@ -53,14 +53,6 @@ export default function QbitConfigForm({ config, dirty, onChange }: Props) {
               onChange={e => onChange('QBITTORRENT_URL', e.target.value)}
             />
           </FieldRow>
-          <FieldRow label="Save Path" hint="Download save path on qBittorrent host">
-            <input
-              className={fieldClass('QBITTORRENT_SAVE_PATH')}
-              type="text"
-              value={val('QBITTORRENT_SAVE_PATH')}
-              onChange={e => onChange('QBITTORRENT_SAVE_PATH', e.target.value)}
-            />
-          </FieldRow>
           <FieldRow label="Username">
             <input
               className={fieldClass('QBITTORRENT_USERNAME')}

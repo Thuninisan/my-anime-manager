@@ -1,6 +1,7 @@
 """Build destinations and file operations from confirmed Torrent selections."""
 
 import re
+from fastapi import HTTPException
 from pathlib import Path
 
 from ... import config
@@ -35,8 +36,11 @@ def build_processing(context: dict) -> dict:
             config.RSS_PATH_TEMPLATE, sub,
             **episode_path_parameters(item),
         ).lstrip("/")
-        rel = str(Path(rel).with_suffix(suffix))
-        target = root / item.get("replacement_target", rel)
+        relative = Path(item.get("replacement_target", rel)).with_suffix(suffix)
+        target = root / relative
+        if (".." in relative.parts or len(relative.parts) < 3 or relative.is_absolute()
+                or not target.resolve().is_relative_to(root.resolve())):
+            raise HTTPException(422, "番剧模板须包含作品、季和文件名，且不能超出媒体目录")
         if item.get("replacement_target") and not is_subtitle:
             target = target.with_name(target.name + ".mam-bd-pending")
         return target
@@ -55,12 +59,9 @@ def build_processing(context: dict) -> dict:
         if not is_subtitle and item.get("resource_identity") is not None:
             operation["resource_identity"] = item["resource_identity"]
         if not is_subtitle:
+            operation["is_bd"] = context["is_bd"]
             operation["library_type"] = (item.get("library_plan") or {}).get("library_type", "tv")
             operation["episode_ids"] = item.get("episode_ids", [])
-            if item.get("retry_plan"):
-                operation["retry_plan"] = item["retry_plan"]
-            elif not context.get("skip_nfo", True) and not item.get("library_plan"):
-                operation["retry_series"] = context.get("series_name", "")
         operations.append(operation)
 
     for item in context.get("uploaded_subtitles", []):
@@ -73,6 +74,7 @@ def build_processing(context: dict) -> dict:
 
     kinds = {op["library_type"] for op in operations if op["action"] == "hardlink"}
     return {
+        "is_bd": context["is_bd"],
         "mode": "movie" if kinds == {"movie"} else "tv",
         "replace_bangumi_id": context.get("replace_bangumi_id"),
         "replaced_history": context.get("replaced_history"),

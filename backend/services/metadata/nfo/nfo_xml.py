@@ -13,7 +13,30 @@ from ....domain.library import decode_episode_ids, encode_episode_ids
 logger = logging.getLogger(__name__)
 
 
-def _write_nfo(file_path: Path, xml: str) -> None:
+VERSION_TAGS = {"BD", "部分BD"}
+
+
+def _serialize(root):
+    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
+
+
+def set_version_tag(path: Path, value: str | None):
+    """只维护版本标签，保留其他标签、标识及自定义元数据。"""
+    if not path.is_file():
+        return
+    parser = ElementTree.XMLParser(target=ElementTree.TreeBuilder(insert_comments=True))
+    root = ElementTree.parse(path, parser=parser).getroot()
+    tags = [node for node in root.findall("tag") if node.text in VERSION_TAGS]
+    if [node.text for node in tags] == ([value] if value else []):
+        return
+    for node in tags:
+        root.remove(node)
+    if value:
+        ElementTree.SubElement(root, "tag").text = value
+    _write_nfo(path, _serialize(root), preserve_tags=False)
+
+
+def _write_nfo(file_path: Path, xml: str, *, preserve_tags=True) -> None:
     """Write and verify bytes, logging enough detail to diagnose mount/path issues."""
     def snapshot() -> dict:
         try:
@@ -28,6 +51,23 @@ def _write_nfo(file_path: Path, xml: str) -> None:
         }
 
     before = snapshot()
+    if preserve_tags and not before["exists"] and file_path.name not in {"season.nfo", "tvshow.nfo"}:
+        from ...media.versions import recorded_bd, videos
+        if any(file_path.name == "movie.nfo" or video.stem == file_path.stem for video in videos(file_path.parent)):
+            if recorded_bd(file_path):
+                root = ElementTree.fromstring(xml)
+                ElementTree.SubElement(root, "tag").text = "BD"
+                xml = _serialize(root)
+    if preserve_tags and before["exists"]:
+        try:
+            tags = ElementTree.parse(file_path).findall("tag")
+        except ElementTree.ParseError:
+            logger.exception("刷新元数据无法读取旧 NFO 标签：%s", file_path)
+            raise
+        if tags:
+            root = ElementTree.fromstring(xml)
+            root.extend(tags)
+            xml = _serialize(root)
     expected = hashlib.sha256(xml.encode("utf-8")).hexdigest()
     logger.info("NFO write begin: path=%s resolved=%s before=%s expected_sha256=%s",
                 file_path.absolute(), file_path.resolve(), before, expected)

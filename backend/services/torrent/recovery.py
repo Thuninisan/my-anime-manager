@@ -16,9 +16,9 @@ from ...clients.qbittorrent import get_torrents_by_hashes, login as qb_login
 from ...db import recovery as recovery_store
 from ...db import torrents as torrent_store
 from ...logging.logging_config import operation_context
-from . import replacement as bd_replacement
+from . import replacement
 from ..workflows.execution import execution
-from ..media import fonts as fontinass
+from ..media import fonts as fontinass, versions
 from .monitor import monitor_processing
 
 logger = logging.getLogger(__name__)
@@ -43,12 +43,21 @@ async def _run_work(record: dict, job: recovery_store.RecoveryJob) -> None:
                 {"episode_mapping": item["episode_mapping_snapshot"]["episode_mapping"], "is_subtitle": False}
                 for item in processing["files"] if item["action"] == "hardlink"
             ]
-            episodes = bd_replacement.validate_mapping(bangumi_id, mapping)
-            client = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
-            hashes, old_links = await bd_replacement.old_files(client, bangumi_id, episodes, info_hash)
-            success = await bd_replacement.finalize(client, bangumi_id, episodes, hashes, old_links, linked, required)
+            episodes = replacement.validate_mapping(bangumi_id, mapping)
+            if episodes != processing.get("replaced_history"):
+                logger.error("新版本下载期间 RSS 历史已变化，停止替换: bangumi=%s", bangumi_id)
+                success = False
+            else:
+                success = await replacement.finalize(info_hash, bangumi_id, episodes, linked, required)
         job.checkpoint["media_status"] = "completed" if success else "failed"
-        job.save(stage="fontinass" if linked is not None else "finalize")
+        if success and "is_bd" in processing:
+            job.save(stage="version_tags")
+        else:
+            job.save(stage="fontinass" if linked is not None else "finalize")
+
+    if job.stage == "version_tags":
+        versions.apply_version(processing["files"], processing["is_bd"])
+        job.save(stage="fontinass")
 
     if job.stage == "fontinass":
         # Font processing does not hold back the completed media result.
@@ -119,7 +128,7 @@ async def recover_pending() -> None:
             blocked = row is not None and row.state == "blocked"
         if blocked and not config.FONTINASS_ENABLED:
             continue
-        if stage in {"fontinass", "finalize"}:
+        if stage in {"version_tags", "fontinass", "finalize"}:
             start_monitor(record)
         else:
             download_jobs.append(record)

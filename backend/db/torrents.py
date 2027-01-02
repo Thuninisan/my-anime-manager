@@ -70,6 +70,21 @@ def _save_card(session, record: dict) -> TorrentCard:
     return card
 
 
+def media_operations():
+    """批量读取媒体计划，避免逐张合集卡片查询恢复任务。"""
+    with new_session() as session:
+        for checkpoint in session.scalars(select(WorkflowRecovery.checkpoint).where(
+                WorkflowRecovery.workflow_type == "torrent_processing")):
+            for op in checkpoint["processing"]["files"]:
+                if op["action"] == "hardlink":
+                    yield op, True
+        for snapshot in session.scalars(select(TorrentCard.completion_snapshot_json).where(
+                TorrentCard.completion_snapshot_json.is_not(None))):
+            for op in json.loads(snapshot)["files"]:
+                if op["action"] == "hardlink":
+                    yield op, False
+
+
 def list_torrents() -> list[dict]:
     with new_session() as session:
         cards = session.scalars(select(TorrentCard).order_by(TorrentCard.id)).all()

@@ -31,7 +31,7 @@ _DEFAULTS: dict[str, Any] = {
     "QBITTORRENT_URL": "http://localhost:8080",
     "QBITTORRENT_USERNAME": "admin",
     "QBITTORRENT_PASSWORD": "",
-    "QBITTORRENT_SAVE_PATH": "/Media/BD",
+    "QBITTORRENT_SAVE_PATH": "/Media/番剧",
     "RSS_DOWNLOAD_PATH": "/Media/番剧",
     "RESOURCE_POLL_INTERVAL_MIN": 1440,
     "RSS_POLL_INTERVAL_MIN": 30,

@@ -196,7 +196,7 @@ async def build_preview(torrent_path: str) -> dict:
 
     earliest = min(chain, key=lambda e: e.get("date") or "9999-99-99")
     show_dir_name = _sanitize_dir_name(earliest.get("name_cn") or earliest["name"])
-    output_root = str(Path(config.QBITTORRENT_SAVE_PATH) / show_dir_name)
+    output_root = str(Path(config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH) / show_dir_name)
 
     # Resource identity is already determined. Detail labels cannot change it.
     tvshow_detail = detail
@@ -540,7 +540,7 @@ async def build_preview(torrent_path: str) -> dict:
     batch_preview = {
         "torrent_path": torrent_path,
         "torrent_name": torrent_name,
-        "save_path": config.QBITTORRENT_SAVE_PATH,
+        "save_path": config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH,
         "output_root": output_root,
         "resource_identity": resource_identity,
         "tvshow": tvshow_block,
@@ -836,6 +836,10 @@ async def execute_confirm(
 
         # ── Resume download ──
         logger.debug("▶️ 恢复种子下载...")
+        if targets := batch_preview.get("version_targets"):
+            from ...db import recovery
+            with recovery.new_session() as session, session.begin():
+                recovery.create(session, "direct_version", info_hash, "wait_download", {"batch": targets})
         await resume_torrent(client, info_hash)
         logger.debug("   ✅ 下载已恢复")
 
@@ -873,5 +877,14 @@ async def process_torrent(torrent_path: str) -> bool:
             "parsed_season_number": episode["episode_mapping"]["tmdb"]["season_number"],
             "parsed_episode_number": episode["episode_mapping"]["tmdb"]["episode_number"],
         }, episode)
-    result = await execute_confirm(batch_preview)
+    from ..media import versions
+    async with versions.submission_lock:
+        targets = [{
+            "action": "hardlink",
+            "target_path": str(Path(batch_preview["save_path"]) / ep["newPath"]),
+            "episode_ids": [ep["episode_mapping"]["bangumi"]["episode_id"]],
+        } for ep in batch_preview["episodes"].values()]
+        versions.check_targets(targets, set())
+        batch_preview["version_targets"] = targets
+        result = await execute_confirm(batch_preview)
     return not result["error"]

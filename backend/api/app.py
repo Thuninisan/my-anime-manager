@@ -26,6 +26,7 @@ from ..services.mappings import changes as mapping_changes
 from ..db import mapping_changes as mapping_change_store
 from ..services.metadata import refresh as nfo_refresh
 from ..services.subscriptions import worker as rss_worker
+from ..services.media import versions
 from ..services.subscriptions import episode_download
 from ..services.resources import worker as resource_worker
 from ..services.torrent import recovery as torrent_recovery
@@ -75,6 +76,7 @@ async def lifespan(_app: FastAPI):
 
     mapping_task = asyncio.create_task(mapping_sync.run_scheduler())
     recovery_task = asyncio.create_task(torrent_recovery.run_scheduler())
+    versions_task = asyncio.create_task(versions.run_scheduler())
     resource_worker.start()
     watch_task = asyncio.create_task(watch_worker())
 
@@ -87,6 +89,8 @@ async def lifespan(_app: FastAPI):
     mapping_task.cancel()
     await asyncio.gather(mapping_task, return_exceptions=True)
     recovery_task.cancel()
+    versions_task.cancel()
+    await asyncio.gather(versions_task, return_exceptions=True)
     await asyncio.gather(recovery_task, return_exceptions=True)
     await initial_rss_poll.stop()
     await resource_worker.stop()

@@ -9,7 +9,7 @@ async def list_collections() -> list[dict]:
     cards = []
     titles: dict[int, str] = {}
     for record in reversed(torrent_store.list_torrents()):
-        tags = []
+        tags = ["BD"] if record.get("is_bd") and record["status"] == "completed" else []
         if record.get("encoding_group") == "ktnbytes":
             tags.append("ktnbytes")
         codec = (record.get("video_codec") or "").lower()
@@ -28,6 +28,8 @@ async def list_collections() -> list[dict]:
                 "title_cn": titles.get(bangumi_id, ""),
                 "poster_url": rss_poster.poster_url(bangumi_id) if bangumi_id is not None else "",
                 "tags": tags,
+                "is_bd": record.get("is_bd"),
+                "editable": "is_bd" in record and record["status"] == "completed" and "processing" not in record,
                 "info_hash": record["info_hash"],
             })
     return cards

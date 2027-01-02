@@ -46,6 +46,7 @@ export default function TorrentPreview({
   onClose,
   onTorrentAdded,
 }: TorrentPreviewProps) {
+  const [isBd, setIsBd] = useState(() => searchResult.resource_id != null || replaceBangumiId != null);
   const [indexLoading, setIndexLoading] = useState(false);
   const [indexError, setIndexError] = useState('');
 
@@ -159,6 +160,7 @@ export default function TorrentPreview({
       const request: DownloadRequest = {
         preview_id: searchResult.preview_id,
         preview_revision: searchResult.revision,
+        is_bd: isBd,
         replace_bangumi_id: replaceBangumiId,
         resource_id: searchResult.resource_id,
         files,
@@ -177,7 +179,7 @@ export default function TorrentPreview({
       setDownloadError(err instanceof Error ? err.message : '下载前检查失败');
       setDownloading(false);
     }
-  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, replaceBangumiId, startDownload, indexLoading]);
+  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, isBd, replaceBangumiId, startDownload, indexLoading]);
 
   const torrentName: string = searchResult?.torrent_name || 'Torrent Preview';
   const success = downloadResult && !downloading;
@@ -365,6 +367,11 @@ export default function TorrentPreview({
       {/* ── Bottom action bar ── */}
       <div className="sticky bottom-0 bg-background/95 backdrop-blur-md border-t border-border-light dark:border-border-dark px-8 py-5 z-30">
         {!success && <div className="mb-3 flex flex-wrap items-center justify-center gap-3 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="accent-primary" checked={isBd} disabled={downloading}
+              onChange={event => setIsBd(event.target.checked)} />
+            BD 版本
+          </label>
           <span>已选 {effectiveRows.filter(r => r.matched).length} 个视频</span>
           {(['linked', 'missing', 'pending'] as const).map(status => <span key={status}>{effectiveRows.filter(r => r.matched && subtitleStatus(associations[r.torrent_path]) === status).length} 个{status === 'linked' ? '已选字幕' : status === 'missing' ? '未选字幕' : '待确认'}</span>)}
           {(['all', 'missing', 'pending'] as const).map(filter => <button key={filter} type="button" aria-pressed={subtitleFilter === filter}

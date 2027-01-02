@@ -23,6 +23,7 @@ from ...logging.logging_config import safe_url
 from .inference import enrich_subscription
 from ..metadata.context import MetadataContext
 from ..downloads.episode_submission import DownloadTarget, VIDEO_EXTENSIONS, submit_torrent
+from ..media import versions
 from ..media.paths import format_download_path
 from ..metadata.nfo.generator import batch_nfo_generator
 from ..metadata.refresh import write_lock
@@ -314,25 +315,31 @@ async def submit_episode(
         if (".." in Path(relative).parts or "\\" in relative
                 or not media.is_relative_to(root) or len(media.relative_to(root).parts) < (2 if plan else 3)):
             raise HTTPException(400, "输出模板必须包含作品目录、季目录和文件名，且不能超出下载目录")
-        if replace_existing and old.get("info_hash"):
-            qb = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
-            if await get_torrents_by_hashes(qb, [torrent_hash], raise_on_error=True):
-                raise HTTPException(409, "新种子已存在于 qBittorrent，未删除旧任务")
-            await delete_torrent(qb, old["info_hash"], delete_files=True)
-        task = asyncio.create_task(_generate_nfo(
-            bangumi_id, sort, target, mapping,
-            sub.get("series_name") or sub.get("name", str(bangumi_id)),
-            replace_existing, metadata_ctx, template, plan,
-        ))
-        _nfo_tasks.add(task)
-        _subscription_nfo_tasks[task] = bangumi_id
-        task.add_done_callback(_nfo_tasks.discard)
-        task.add_done_callback(lambda done: _subscription_nfo_tasks.pop(done, None))
-        result = await submit_torrent(torrent_path, target)
-        mark_downloaded(
-            bangumi_id, sort, guid, source, pub_date=pub_date,
-            info_hash=result.info_hash, episode_mapping=mapping,
-            download_path=result.target_path,
-        )
+        async with versions.submission_lock:
+            allowed = {Path(old["download_path"])} if replace_existing and old.get("download_path") else set()
+            versions.check_targets([{
+                "action": "hardlink", "target_path": target.media_path,
+                "episode_ids": [mapping["bangumi"]["episode_id"]],
+            }], allowed, bangumi_id if replace_existing else None, sort)
+            if replace_existing and old.get("info_hash"):
+                qb = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
+                if await get_torrents_by_hashes(qb, [torrent_hash], raise_on_error=True):
+                    raise HTTPException(409, "新种子已存在于 qBittorrent，未删除旧任务")
+                await delete_torrent(qb, old["info_hash"], delete_files=True)
+            task = asyncio.create_task(_generate_nfo(
+                bangumi_id, sort, target, mapping,
+                sub.get("series_name") or sub.get("name", str(bangumi_id)),
+                replace_existing, metadata_ctx, template, plan,
+            ))
+            _nfo_tasks.add(task)
+            _subscription_nfo_tasks[task] = bangumi_id
+            task.add_done_callback(_nfo_tasks.discard)
+            task.add_done_callback(lambda done: _subscription_nfo_tasks.pop(done, None))
+            result = await submit_torrent(torrent_path, target)
+            mark_downloaded(
+                bangumi_id, sort, guid, source, pub_date=pub_date,
+                info_hash=result.info_hash, episode_mapping=mapping,
+                download_path=result.target_path, track_version=True,
+            )
         reset_fail_count(bangumi_id, sort)
         return result.info_hash

@@ -126,7 +126,7 @@ def prepare_library(files, snapshot, root, replacement):
         if not plan:
             continue
         if replacement and len(plan["ids"]) > 1:
-            raise HTTPException(422, "BD 替换必须逐集对应订阅记录，不能合并章节")
+            raise HTTPException(422, "版本替换必须逐集对应订阅记录，不能合并章节")
         item["library_plan"] = plan
         if not item.get("is_subtitle"):
             key = (plan["folder"], plan["stem"])
