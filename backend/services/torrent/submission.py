@@ -8,6 +8,7 @@
 # 本轮保留既有 HTTPException、响应结构和外部副作用顺序；异常分层另行迁移。
 
 import logging
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,8 @@ from ... import config, data
 from ...clients import bangumi as bgm_client
 from ...clients.qbittorrent import (
     add_torrent,
+    delete_torrent,
+    rename_file,
     get_torrent_files,
     login as qb_login,
     resume_torrent,
@@ -182,23 +185,53 @@ async def _build_record(
     return record
 
 
+def _direct_paths(processing, tv_root, info_hash):
+    """在同一保存目录下为选中文件生成 qBittorrent 相对路径。"""
+    roots = set()
+    destinations = set()
+    for op in processing["files"]:
+        if "torrent_path" not in op:
+            continue
+        dest = Path(op["target_path"])
+        root = next((Path(base) for base in (tv_root, config.MOVIE_HARDLINK_PATH)
+                     if dest.is_relative_to(base)), None)
+        if not root or not root.is_absolute() or ".." in dest.parts or not dest.resolve().is_relative_to(root.resolve()):
+            raise HTTPException(422, f"下载目标超出媒体目录：{dest}")
+        roots.add(root)
+        # 需加工的字幕保留做种原件，避免改写下载器校验的内容。
+        if op["action"] == "copy" and (processing.get("replace_bangumi_id") is not None
+                or (config.FONTINASS_ENABLED and dest.suffix.lower() == ".ass")):
+            dest = dest.parent / ".mam-subtitles" / info_hash / dest.name
+        if dest in destinations:
+            raise HTTPException(409, f"多个种子文件指向相同下载目标：{dest}")
+        destinations.add(dest)
+        if dest.exists() or dest.is_symlink():
+            raise HTTPException(409, f"下载目标已存在：{dest}")
+        op["direct_path"] = str(dest)
+    base = Path(os.path.commonpath(roots))
+    processing["direct_root"] = str(base)
+    return str(base)
+
+
+async def _rename_selected(client, info_hash, processing):
+    base = Path(processing["direct_root"])
+    for op in processing["files"]:
+        if "direct_path" not in op:
+            continue
+        name = Path(op["direct_path"]).relative_to(base).as_posix()
+        old = op["torrent_path"]
+        if old != name and not await rename_file(client, info_hash, old, name):
+            raise RuntimeError(f"qBittorrent 文件重命名冲突：{old} → {name}")
+        op["torrent_path"] = name
+
+
 async def submit_download(body: dict) -> dict:
     async with versions.submission_lock:
         return await _submit_download(body)
 
 
 async def _submit_download(body: dict) -> dict:
-    """Add a torrent to qBittorrent with selective file download.
-
-    Only the files listed in *files* (and their matching subtitles) are
-    downloaded.  After the download completes a background task creates
-    hardlinks for video files and copies subtitle files into the configured
-    ``RSS_DOWNLOAD_PATH`` directory.
-
-    The immutable canonical preview snapshot supplies NFO
-    files and images generated **before** the torrent is resumed,
-    matching the batch/scan flow behaviour.
-    """
+    """选择性下载，按提交时配置直写媒体目录或完成后建立硬链接。"""
     body, episodes = _prepare_request(body)
     torrent_path = body["torrent_path"]
     resource_id = body.get("resource_id")
@@ -208,7 +241,7 @@ async def _submit_download(body: dict) -> dict:
     preview_snapshot = body["preview_snapshot"]
     replace_bangumi_id = body.get("replace_bangumi_id")
 
-    download_path = config.TORRENT_DOWNLOAD_PATH  # qBittorrent 下载暂存目录
+    use_links = config.HARDLINK_ENABLED
     hardlink_root = config.RSS_DOWNLOAD_PATH or config.QBITTORRENT_SAVE_PATH
 
     from ..media.library import prepare_library
@@ -270,6 +303,13 @@ async def _submit_download(body: dict) -> dict:
     for item, op in zip(files, operations):
         if op["action"] == "hardlink":
             item["download_path"] = str(versions.target(op))
+    if use_links:
+        try:
+            download_path = str(config.download_source())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        download_path = _direct_paths(processing, hardlink_root, compute_info_hash(torrent_path))
     # ── Add torrent (paused) ──
     try:
         submission = {}
@@ -294,6 +334,8 @@ async def _submit_download(body: dict) -> dict:
             else:
                 skip_indices.append(idx)
 
+        if {qb_files[i]["name"] for i in download_indices} != download_set:
+            raise ValueError("qBittorrent 文件列表与选中文件不一致")
         if skip_indices:
             await set_file_priority(client, info_hash, skip_indices, 0)
             logger.info("跳过 %d 个文件", len(skip_indices))
@@ -301,8 +343,15 @@ async def _submit_download(body: dict) -> dict:
         if download_indices:
             await set_file_priority(client, info_hash, download_indices, 1)
             logger.info("下载 %d 个文件", len(download_indices))
+        if not use_links:
+            await _rename_selected(client, info_hash, processing)
     except Exception as e:
-        logger.warning("设置文件优先级失败 (将继续下载所有文件): %s", e)
+        logger.exception("设置选择性下载或文件保存路径失败：%s", info_hash)
+        try:
+            await delete_torrent(client, info_hash, delete_files=False)
+        except Exception:
+            logger.exception("清理路径配置失败的暂停任务失败：%s", info_hash)
+        raise HTTPException(502, f"设置 qBittorrent 文件下载路径或优先级失败：{e}") from e
 
     # ── Generate NFO + images BEFORE resuming (if metadata provided) ──
     nfo_generated = await pre_generate_nfo(
@@ -338,5 +387,6 @@ async def _submit_download(body: dict) -> dict:
     return {
         "ok": True,
         "info_hash": info_hash,
-        "message": f"种子已添加，选择性下载 {len(download_indices)}/{len(qb_files)} 个文件。下载完成后自动创建硬链接。",
+        "message": f"种子已添加，选择性下载 {len(download_indices)}/{len(qb_files)} 个文件。"
+                   + ("下载完成后自动创建硬链接。" if use_links else "直接下载到媒体目录。"),
     }

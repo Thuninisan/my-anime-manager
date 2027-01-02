@@ -1,14 +1,16 @@
 import { cn } from '@/lib/utils';
 
 interface Props {
+  id?: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
 }
 
-export function Switch({ checked, onCheckedChange, disabled }: Props) {
+export function Switch({ id, checked, onCheckedChange, disabled }: Props) {
   return (
     <button
+      id={id}
       role="switch"
       aria-checked={checked}
       disabled={disabled}

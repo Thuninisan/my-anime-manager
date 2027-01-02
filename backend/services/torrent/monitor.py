@@ -43,16 +43,22 @@ async def monitor_processing(info_hash: str, torrent_name: str, processing: dict
             src = Path(operation["source_path"]) if "source_path" in operation else base / operation["torrent_path"]
             dest = Path(operation["target_path"])
             try:
+                if "direct_path" in operation and src != Path(operation["direct_path"]):
+                    raise ValueError(f"qBittorrent 保存路径与提交时不符：{src}")
                 if not src.is_file():
                     logger.error("Torrent 源文件不存在: %s", src)
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if operation["action"] == "hardlink":
-                    install_hardlink(src, dest)
+                    if processing.get("direct_root"):
+                        if src != dest:
+                            raise ValueError(f"直接下载路径与媒体目标不符：{src} → {dest}")
+                    else:
+                        install_hardlink(src, dest)
                     linked.add(dest)
-                else:
+                elif src != dest:
                     copy_subtitle(info_hash, src, dest)
-            except OSError:
+            except (OSError, ValueError):
                 logger.exception("Torrent 后处理失败: %s → %s", src, dest)
         return linked
     logger.warning("下载监控超时 [%s] (24h)", torrent_name)

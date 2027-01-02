@@ -13,7 +13,7 @@ import httpx
 from fastapi import HTTPException
 
 from ... import config
-from ...clients.qbittorrent import login as qb_login, delete_torrent, get_torrents_by_hashes
+from ...clients.qbittorrent import login as qb_login, get_torrents_by_hashes
 from ...data import (
     is_downloaded,
     list_subscriptions, get_all_episodes,
@@ -325,7 +325,18 @@ async def submit_episode(
                 qb = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
                 if await get_torrents_by_hashes(qb, [torrent_hash], raise_on_error=True):
                     raise HTTPException(409, "新种子已存在于 qBittorrent，未删除旧任务")
-                await delete_torrent(qb, old["info_hash"], delete_files=True)
+                from .cleanup import delete_episode_files
+                await delete_episode_files(qb, old)
+                # 直写时旧任务可能仍在异步删除同名文件，避免误删新下载。
+                if old.get("download_path") == target.media_path:
+                    for _ in range(40):
+                        if not media.exists() and not await get_torrents_by_hashes(
+                                qb, [old["info_hash"]], raise_on_error=True):
+                            break
+                        await asyncio.sleep(0.25)
+                    else:
+                        logger.error("RSS 替换等待旧下载任务或媒体文件删除超时：%s", media)
+                        raise HTTPException(409, "旧下载任务或媒体文件尚未删除，请检查后重试")
             task = asyncio.create_task(_generate_nfo(
                 bangumi_id, sort, target, mapping,
                 sub.get("series_name") or sub.get("name", str(bangumi_id)),
@@ -339,7 +350,7 @@ async def submit_episode(
             mark_downloaded(
                 bangumi_id, sort, guid, source, pub_date=pub_date,
                 info_hash=result.info_hash, episode_mapping=mapping,
-                download_path=result.target_path, track_version=True,
+                download_path=result.target_path, track_version=True, source_path=result.source_path,
             )
         reset_fail_count(bangumi_id, sort)
         return result.info_hash

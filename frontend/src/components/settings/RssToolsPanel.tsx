@@ -1,9 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import type { AppConfig, RssDataStatus } from '@/types/preview';
+import type { RssDataStatus } from '@/types/preview';
 import * as rssApi from '@/api/rssApi';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Slider } from '@/components/ui/slider';
 
@@ -19,12 +18,7 @@ function SectionCard({ icon, title, children }: { icon: React.ReactNode; title: 
   );
 }
 
-interface Props {
-  config: AppConfig;
-  onChange: (key: keyof AppConfig, value: string) => void;
-}
-
-export default function RssToolsPanel({ config, onChange }: Props) {
+export default function RssToolsPanel() {
   const [dataStatus, setDataStatus] = useState<RssDataStatus | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('');
@@ -139,17 +133,6 @@ export default function RssToolsPanel({ config, onChange }: Props) {
           </Button>
         </div>
         {downloadMsg && <pre className="mt-3 p-3 bg-muted rounded-lg text-xs text-muted-foreground whitespace-pre-wrap max-h-24 overflow-y-auto">{downloadMsg}</pre>}
-      </SectionCard>
-
-      {/* ── RSS Download Path ── */}
-      <SectionCard icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>} title="番剧媒体目录">
-        <p className="text-xs text-muted-foreground mb-3">RSS 和 Torrent 共用的番剧目录，包含普通版、BD 及对应元数据。修改路径不会迁移已有文件。</p>
-        <Input
-          type="text"
-          value={config.RSS_DOWNLOAD_PATH as string}
-          placeholder="/Media/番剧"
-          onChange={e => onChange('RSS_DOWNLOAD_PATH', e.target.value)}
-        />
       </SectionCard>
 
       {/* ── Poller ── */}

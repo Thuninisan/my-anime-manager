@@ -27,6 +27,29 @@ def safe_path(value):
     return path
 
 
+async def delete_episode_files(client, episode):
+    """仅移除与下载源身份一致的媒体库硬链接，旧任务仍由下载器直接删除。"""
+    info_hash = episode["info_hash"]
+    media = safe_path(episode["download_path"]) if episode.get("download_path") else None
+    signature = None
+    if media and media.is_file():
+        tasks = await qb.get_torrents_by_hashes(client, [info_hash], raise_on_error=True)
+        root = Path(tasks[info_hash]["save_path"]) if info_hash in tasks else None
+        if root and root.name == info_hash:
+            for item in await qb.get_torrent_files(client, info_hash):
+                source = safe_path(root / item["name"])
+                if source.is_relative_to(root) and source != media and source.is_file() and source.samefile(media):
+                    signature = identity(media)
+                    break
+            if signature is None:
+                raise ValueError(f"媒体文件与下载源不一致，停止删除：{media}")
+    await qb.delete_torrent(client, info_hash, delete_files=True)
+    if signature and media.exists():
+        if identity(media) != signature:
+            raise ValueError(f"媒体文件已变化，保留文件：{media}")
+        media.unlink()
+
+
 def ownership(bangumi_id, retained_episodes=None, *, replacement_hash=None):
     with new_session() as session:
         rows = list(session.scalars(select(DownloadEpisode).where(DownloadEpisode.bangumi_id != bangumi_id)))

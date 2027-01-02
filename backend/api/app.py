@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, data
+from .. import __version__, config, data
 from ..clients.errors import MissingAPIKeyError
 from ..utils.http_client import http_client_manager
 from ..logging.logging_config import configure_logging, new_operation_id, operation_context
@@ -58,6 +58,10 @@ async def lifespan(_app: FastAPI):
     await asyncio.to_thread(data.mapping_count)
     await asyncio.to_thread(mapping_change_store.initialize)
     await asyncio.to_thread(prepare_setup)
+    try:
+        await asyncio.to_thread(config.initialize_media_dirs)
+    except (OSError, ValueError):
+        logger.exception("启动时初始化媒体目录失败，请在设置中检查路径和权限")
     nfo_refresh.initialize()
     # Mount static assets after all routes are registered (production mode)
     if _frontend_dist.exists() and _frontend_dist.is_dir():

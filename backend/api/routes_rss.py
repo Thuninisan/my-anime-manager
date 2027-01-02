@@ -10,10 +10,10 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from .routes_auth import admin, current
 from .. import config, data
+from ..services.subscriptions.cleanup import delete_episode_files
 from ..clients import bangumi as bgm_client
 from ..clients import mikan as mikan_client
 from ..clients.qbittorrent import (
-    delete_torrent,
     get_torrents_by_hashes,
     login as qb_login,
 )
@@ -474,15 +474,15 @@ async def delete_subscription(bangumi_id: int, delete_files: bool = False):
     ensure_idle(bangumi_id)
     if delete_files:
         eps = data.get_all_episodes(bangumi_id)
-        hashes = [e["info_hash"] for e in eps.values() if e.get("info_hash")]
-        if hashes:
+        downloads = [e for e in eps.values() if e.get("info_hash")]
+        if downloads:
             try:
                 qb = await qb_login(config.QBITTORRENT_URL, config.QBITTORRENT_USERNAME, config.QBITTORRENT_PASSWORD)
-                for h in hashes:
+                for episode in downloads:
                     try:
-                        await delete_torrent(qb, str(h), delete_files=True)
+                        await delete_episode_files(qb, episode)
                     except Exception:
-                        pass  # best-effort per torrent
+                        logger.exception("删除订阅时清理下载和媒体文件失败：%s", episode["info_hash"])
             except Exception as e:
                 logger.warning("qBittorrent 连接失败，跳过种子删除: %s", e)
         data.clear_download_history(bangumi_id)

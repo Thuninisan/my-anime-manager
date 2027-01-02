@@ -35,7 +35,7 @@ export default function ResourceDownloadDialog({ options, onCancel, onConfirm }:
             <input type="radio" name="download-mode" checked={replace === true} disabled={!!disabled_reason} onChange={() => setReplace(true)} />
             <span>替换原有 RSS 资源
               <span className={disabled_reason ? 'block text-muted-foreground' : 'block text-destructive'}>
-                {disabled_reason || '新视频下载并建立硬链接后，将删除旧 RSS 种子及其文件，清空下载历史并取消订阅。此操作无法撤销。'}
+                {disabled_reason || '新视频下载完成并通过检查后，将删除旧 RSS 种子及其文件，清空下载历史并取消订阅。此操作无法撤销。'}
               </span>
             </span>
           </label>

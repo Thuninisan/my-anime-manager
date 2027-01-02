@@ -48,12 +48,17 @@ async def _run_work(record: dict, job: recovery_store.RecoveryJob) -> None:
                 logger.error("新版本下载期间 RSS 历史已变化，停止替换: bangumi=%s", bangumi_id)
                 success = False
             else:
-                success = await replacement.finalize(info_hash, bangumi_id, episodes, linked, required)
+                success = await replacement.finalize(info_hash, bangumi_id, episodes, linked, required, job=job)
         job.checkpoint["media_status"] = "completed" if success else "failed"
         if success and "is_bd" in processing:
             job.save(stage="version_tags")
         else:
             job.save(stage="fontinass" if linked is not None else "finalize")
+
+    if job.stage == "direct_replace":
+        await replacement.resume_direct(job, info_hash)
+        job.checkpoint["media_status"] = "completed"
+        job.save(stage="version_tags")
 
     if job.stage == "version_tags":
         versions.apply_version(processing["files"], processing["is_bd"])
@@ -128,7 +133,7 @@ async def recover_pending() -> None:
             blocked = row is not None and row.state == "blocked"
         if blocked and not config.FONTINASS_ENABLED:
             continue
-        if stage in {"version_tags", "fontinass", "finalize"}:
+        if stage in {"direct_replace", "version_tags", "fontinass", "finalize"}:
             start_monitor(record)
         else:
             download_jobs.append(record)

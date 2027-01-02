@@ -206,6 +206,18 @@ def edit_version(info_hash, is_bd):
         card.completion_snapshot_json = json.dumps(snapshot, ensure_ascii=False)
 
 
+def _install_downloads(state):
+    # 旧任务直接下载至媒体目录，没有硬链接清单。
+    from .linking import install_hardlink
+    from ..subscriptions.cleanup import safe_path
+    for source, destination in state.get("links", []):
+        src, dest = safe_path(source), safe_path(destination)
+        if not src.is_file():
+            raise FileNotFoundError(f"源文件不存在，请检查 qBittorrent 和 MAM 的挂载路径：{src}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        install_hardlink(src, dest)
+
+
 async def sync_completed_versions():
     """只处理新 RSS 和目录扫描任务，下载完成后按实际媒体重算季和作品标签。"""
     from ... import config
@@ -230,6 +242,11 @@ async def sync_completed_versions():
                 state = job.checkpoint
                 if "batch" in state:
                     if torrent:
+                        try:
+                            _install_downloads(state)
+                        except (OSError, ValueError):
+                            logger.exception("批量下载硬链接入库失败，稍后重试：%s", info_hash)
+                            continue
                         for show in {target(op).parent.parent for op in state["batch"]}:
                             if show.is_dir():
                                 refresh_show(show, [target(op) for op in state["batch"]])
@@ -239,12 +256,13 @@ async def sync_completed_versions():
                 if torrent and row and row.info_hash == info_hash and row.download_path == state["path"]:
                     path = Path(row.download_path)
                     try:
+                        _install_downloads(state)
                         apply_version([{
                             "action": "hardlink", "target_path": str(path),
                             "library_type": "movie" if is_movie_path(path) or path.parent.name == "extras" else "tv",
                         }], False)
                     except Exception:
-                        logger.exception("RSS 入库更新普通版标签失败，稍后重试：%s", path)
+                        logger.exception("RSS 硬链接入库或更新普通版标签失败，稍后重试：%s", path)
                         continue
                 session.delete(job)
 

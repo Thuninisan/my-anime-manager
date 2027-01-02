@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from .routes_auth import admin, current
 from .. import config, data
+from ..services.subscriptions.cleanup import delete_episode_files
 from ..clients.qbittorrent import (
-    delete_torrent,
     login as qb_login,
 )
 from ..services.metadata import refresh as nfo_refresh
@@ -64,7 +64,7 @@ async def delete_episode_history(bangumi_id: int, sort: int):
                 config.QBITTORRENT_USERNAME,
                 config.QBITTORRENT_PASSWORD,
             )
-            await delete_torrent(qb, info_hash, delete_files=True)
+            await delete_episode_files(qb, ep)
             logger.info("deleted torrent from qBittorrent: hash=%s... files=True", info_hash[:12])
         except Exception:
             logger.exception("qBittorrent delete failed for hash=%s...", info_hash[:12])

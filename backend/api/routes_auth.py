@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
+from .. import config
 from ..db.connection import new_session
 from ..db.watch import Binding
 from ..services.watch_sync.bindings import detach
@@ -148,7 +149,8 @@ def sign_in(request, response, s, account):
 def session(request: Request):
     with new_session() as s:
         account = lookup(request, s)
-        return {"account": public(account) if account else None, "setup": not initialized(s)}
+        return {"account": public(account) if account else None, "setup": not initialized(s),
+                "media_setup_required": account is not None and not config.MEDIA_ROOT}
 
 
 @router.post("/setup")

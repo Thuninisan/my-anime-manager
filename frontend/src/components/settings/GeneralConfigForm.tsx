@@ -1,3 +1,4 @@
+import { childPath, mediaDirs } from '@/hooks/useConfig';
 import { useState } from 'react';
 import type { AppConfig } from '@/types/preview';
 import { Switch } from '@/components/ui/switch';
@@ -34,6 +35,55 @@ interface Props {
   onChange: (key: keyof AppConfig, value: string) => void;
 }
 
+function fieldStyles(dirty: Partial<AppConfig>) {
+  return (key: keyof AppConfig) => cn(
+    "w-full p-3 rounded-lg border bg-background focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all outline-none text-sm",
+    key in dirty
+      ? "border-yellow-500/40 ring-1 ring-yellow-500/20"
+      : "border-border",
+  );
+}
+
+export function MediaDirectoryFields({ config, dirty, onChange }: Props) {
+  const fieldClass = fieldStyles(dirty);
+  return (
+    <>
+      <FieldRow label="媒体根目录" hint="保存时创建目录，不移动已有文件。以后更换根目录时，自定义路径保持不变。">
+        <input aria-label="媒体根目录" className={fieldClass('MEDIA_ROOT')} placeholder="/Media" value={config.MEDIA_ROOT}
+          onChange={e => onChange('MEDIA_ROOT', e.target.value)} />
+      </FieldRow>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label htmlFor="hardlink-enabled" className="text-sm font-medium">启用硬链接</label>
+          <p className="text-xs text-muted-foreground mt-1">{config.HARDLINK_ENABLED
+            ? '先下载到源目录，完成后硬链接入库。源目录和媒体库须在同一文件系统和挂载点。'
+            : '由 qBittorrent 直接下载到番剧或剧场版目录，无需额外的下载源目录。'}</p>
+        </div>
+        <Switch id="hardlink-enabled" checked={config.HARDLINK_ENABLED}
+          onCheckedChange={checked => onChange('HARDLINK_ENABLED', String(checked))} />
+      </div>
+      {(Object.keys(mediaDirs) as (keyof typeof mediaDirs)[]).map(key => {
+        if (key === 'TORRENT_DOWNLOAD_PATH' && !config.HARDLINK_ENABLED) return null;
+        const name = mediaDirs[key];
+        const fallback = config.MEDIA_ROOT ? childPath(config.MEDIA_ROOT, name) : '';
+        return (
+          <FieldRow key={key} label={key === 'TORRENT_DOWNLOAD_PATH' ? '硬链接（qBittorrent 下载源目录）' : name + '目录'}>
+            <div className="flex items-center gap-3">
+              <input aria-label={name + '目录'} className={fieldClass(key)} value={config[key]} placeholder={fallback}
+                onChange={e => onChange(key, e.target.value)} />
+              {fallback && config[key] && config[key] !== fallback && (
+                <button type="button" className="shrink-0 text-xs text-primary cursor-pointer"
+                  onClick={() => onChange(key, fallback)}>跟随根目录</button>
+              )}
+            </div>
+          </FieldRow>
+        );
+      })}
+      <p className="text-xs text-muted-foreground">请确保 qBittorrent 和 MAM 使用相同的容器内下载路径。开关只影响新任务。</p>
+    </>
+  );
+}
+
 export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
   const [lastProxyHost, setLastProxyHost] = useState('');
   const proxyEnabled = Boolean(config.PROXY_HOST);
@@ -47,12 +97,7 @@ export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
     }
   };
 
-  const fieldClass = (key: keyof AppConfig) => cn(
-    "w-full p-3 rounded-lg border bg-background focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all outline-none text-sm",
-    key in dirty
-      ? "border-yellow-500/40 ring-1 ring-yellow-500/20"
-      : "border-border",
-  );
+  const fieldClass = fieldStyles(dirty);
 
   const val = (k: keyof AppConfig) => {
     const v = config[k];
@@ -152,19 +197,9 @@ export default function GeneralConfigForm({ config, dirty, onChange }: Props) {
       </SectionCard>
 
       {/* ── Directories & URLs ── */}
-      <SectionCard icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>} title="Directories &amp; URLs">
+      <SectionCard icon={<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>} title="媒体目录与网址">
         <div className="flex flex-col gap-5">
-          <FieldRow label="Torrent Watch Directory">
-            <div className="flex gap-2">
-              <div className="flex-1 p-3 rounded-lg border border-border bg-muted/30 text-sm text-muted-foreground flex items-center gap-2">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-muted-foreground"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                <span>{val('TORRENT_WATCH_DIR') || '/data/torrent'}</span>
-              </div>
-              <button className="px-4 py-2 bg-muted rounded-lg text-xs font-semibold text-muted-foreground hover:bg-muted-foreground/10 transition-colors cursor-pointer">
-                Browse
-              </button>
-            </div>
-          </FieldRow>
+          <MediaDirectoryFields config={config} dirty={dirty} onChange={onChange} />
           <FieldRow label="Mikan Base URL">
             <input
               className={fieldClass('MIKAN_BASE_URL')}

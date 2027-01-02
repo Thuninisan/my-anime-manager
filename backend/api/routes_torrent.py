@@ -268,17 +268,7 @@ def resource_download_options(body: dict, account=Depends(current)):
 
 @router.post("/api/torrent/download")
 async def torrent_download(body: dict, account=Depends(current)):
-    """Add a torrent to qBittorrent with selective file download.
-
-    Only the files listed in *files* (and their matching subtitles) are
-    downloaded.  After the download completes a background task creates
-    hardlinks for video files and copies subtitle files into the configured
-    ``RSS_DOWNLOAD_PATH`` directory.
-
-    The immutable canonical preview snapshot supplies NFO
-    files and images generated **before** the torrent is resumed,
-    matching the batch/scan flow behaviour.
-    """
+    """选择性下载，按提交时配置直写媒体目录或完成后建立硬链接。"""
     if body.get("replace_bangumi_id") is not None:
         admin(account)
     return await submission.submit_download(body)

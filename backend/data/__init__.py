@@ -404,6 +404,7 @@ def remove_episode_record(bangumi_id: int, ep_num: int) -> bool:
 def mark_downloaded(
     bangumi_id: int, ep_num: int, guid: str, source: str,
     pub_date: str = "", info_hash: str = "", *, episode_mapping=None, download_path=None, track_version=False,
+    source_path=None,
 ) -> None:
     from ..db.models import DownloadEpisode
     from ..db.download_episode_mapping import save
@@ -427,7 +428,8 @@ def mark_downloaded(
             from ..db import recovery
             if recovery.read(session, "direct_version", info_hash) is None:
                 recovery.create(session, "direct_version", info_hash, "wait_download",
-                                {"subject": bangumi_id, "sort": ep_num, "path": download_path})
+                                {"subject": bangumi_id, "sort": ep_num, "path": download_path,
+                                 "links": [[source_path, download_path]] if source_path else []})
     _history.mutate_episode(bangumi_id, ep_num, operation)
 
 

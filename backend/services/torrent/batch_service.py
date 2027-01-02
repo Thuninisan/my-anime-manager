@@ -764,7 +764,12 @@ async def execute_confirm(
     try:
         # ── Add torrent (paused) ──
         logger.debug("📥 添加种子到 qBittorrent（暂停）...")
-        info_hash = await add_torrent(client, torrent_path, save_path, torrent_name)
+        from ..downloads.episode_submission import task_directory
+        directory = task_directory(torrent_path, save_path)
+        submission = {}
+        info_hash = await add_torrent(client, torrent_path, str(directory), torrent_name, submission_result=submission)
+        if not submission["created_new"]:
+            raise RuntimeError("种子已存在于 qBittorrent，未修改已有任务")
         logger.debug(f"   ✅ 种子已添加 [hash: {info_hash[:12]}…]")
 
         # ── Rename files ──
@@ -772,19 +777,25 @@ async def execute_confirm(
             {"oldPath": ep["oldPath"], "newPath": ep["newPath"], "type": "episode"}
             for ep in episodes.values()
         ] + extras
-        if all_mappings:
-            logger.debug(f"📝 重组文件结构 ({len(all_mappings)} 个文件)...")
-            renamed = 0
+        links = []
+        try:
             for mapping in all_mappings:
-                try:
-                    ok = await rename_file(client, info_hash, mapping["oldPath"], mapping["newPath"])
-                    if ok:
-                        logger.debug(f"   ✅ {mapping['oldPath']} → {mapping['newPath']}")
-                        renamed += 1
-                except Exception as e:
-                    logger.warning(f"   ⚠️ 重命名失败: {mapping['oldPath']} → {mapping['newPath']} — {e}")
-            summary["filesRenamed"] = renamed
-            logger.debug(f"   已完成 {renamed}/{len(all_mappings)} 个")
+                name = mapping["newPath"]
+                if not name or Path(name).is_absolute() or ".." in Path(name).parts:
+                    raise ValueError(f"批量下载目标无效：{name}")
+                if mapping["oldPath"] != name:
+                    if not await rename_file(client, info_hash, mapping["oldPath"], name):
+                        raise RuntimeError(f"批量下载重命名冲突：{name}")
+                    summary["filesRenamed"] += 1
+                if directory != Path(save_path):
+                    links.append([str(directory / name), str(Path(save_path) / name)])
+        except Exception:
+            from ...clients.qbittorrent import delete_torrent
+            try:
+                await delete_torrent(client, info_hash, delete_files=False)
+            except Exception:
+                logger.exception("批量重命名失败后清理暂停任务失败：%s", info_hash)
+            raise
 
         # ── Copy user-uploaded subtitles alongside media files ──
         # Subtitles are matched to video files by original filename stem.
@@ -807,8 +818,8 @@ async def execute_confirm(
                     matching_subs = sub_stem_map.get(old_stem, [])
                     if not matching_subs:
                         continue
-                    # The new path is relative; resolve it against output_root
-                    new_video_path = Path(output_root) / mapping["newPath"]
+                    # newPath 已包含作品目录。
+                    new_video_path = Path(save_path) / mapping["newPath"]
                     new_video_dir = new_video_path.parent
                     new_video_dir.mkdir(parents=True, exist_ok=True)
                     new_video_stem = new_video_path.stem
@@ -839,7 +850,7 @@ async def execute_confirm(
         if targets := batch_preview.get("version_targets"):
             from ...db import recovery
             with recovery.new_session() as session, session.begin():
-                recovery.create(session, "direct_version", info_hash, "wait_download", {"batch": targets})
+                recovery.create(session, "direct_version", info_hash, "wait_download", {"batch": targets, "links": links})
         await resume_torrent(client, info_hash)
         logger.debug("   ✅ 下载已恢复")
 

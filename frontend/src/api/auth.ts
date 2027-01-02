@@ -7,7 +7,7 @@ export type Account = {
   role: 'admin' | 'user';
   enabled: boolean;
 };
-export type Session = { account: Account | null; setup: boolean };
+export type Session = { account: Account | null; setup: boolean; media_setup_required: boolean };
 export const AccountContext = createContext<Account | null>(null);
 export function useAccount() {
   const account = useContext(AccountContext);

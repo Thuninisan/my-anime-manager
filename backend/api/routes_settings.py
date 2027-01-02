@@ -20,4 +20,8 @@ async def update_config(changes: dict[str, object]):
     try:
         return await settings.update(changes)
     except ValidationError as exc:
-        raise HTTPException(422, exc.errors(include_context=False)) from exc
+        raise HTTPException(422, exc.errors(include_context=False, include_input=False)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, f"保存设置失败，请检查挂载和写入权限：{exc}") from exc

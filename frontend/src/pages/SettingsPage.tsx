@@ -110,7 +110,7 @@ export default function SettingsPage() {
               <QbitConfigForm config={config} dirty={dirty} onChange={handleChange} />
             )}
             {tab === 'tools' && (
-              <RssToolsPanel config={config} onChange={handleChange} />
+              <RssToolsPanel />
             )}
             {tab === 'torrent' && (
               <TorrentConfigForm config={config} dirty={dirty} onChange={handleChange} />

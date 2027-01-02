@@ -196,7 +196,8 @@ export interface AppConfig {
   API_DELAY_MS: number;
   PROXY_HOST: string;
   PROXY_PORT: number;
-  TORRENT_WATCH_DIR: string;
+  MEDIA_ROOT: string;
+  HARDLINK_ENABLED: boolean;
   MIKAN_BASE_URL: string;
   QBITTORRENT_URL: string;
   QBITTORRENT_USERNAME: string;

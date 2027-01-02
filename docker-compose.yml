@@ -9,7 +9,8 @@ services:
       - QBITTORRENT_URL=http://改成你的qBittorrent_IP:8080
       - QBITTORRENT_USERNAME=admin
       - QBITTORRENT_PASSWORD=改成你的qBittorrent密码
-      - QBITTORRENT_SAVE_PATH=/downloads
+      - MEDIA_ROOT=/Media
+      - HARDLINK_ENABLED=false
       - PROXY_HOST=
       - PROXY_PORT=7890
       - WATCH_DIR=/torrents
@@ -21,6 +22,6 @@ services:
       - mam-source:/app/source
       - ./mam-data:/app/data
       - /改成你的种子目录路径:/torrents
-      - /改成你的下载目录路径:/downloads
+      - /改成你的媒体根目录路径:/Media
 volumes:
   mam-source:

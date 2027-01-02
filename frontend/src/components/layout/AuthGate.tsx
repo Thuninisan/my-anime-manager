@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode, type FormEvent } from 'react';
 import { AccountContext, auth, refreshTabs, type Session } from '@/api/auth';
+import MediaSetupDialog from '@/components/settings/MediaSetupDialog';
 import { Button } from '@/components/ui/button';
 import { IconSpa } from '@/components/icons';
 import { useTheme } from '@/hooks/useTheme';
@@ -71,5 +72,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }, []);
   if (!session) return <main className="p-10 text-center">{error || '正在读取账号…'} {error && <Button onClick={() => window.location.reload()}>重试</Button>}</main>;
   if (!session.account) return <Login setup={session.setup} />;
-  return <AccountContext.Provider key={session.account.id} value={session.account}>{children}</AccountContext.Provider>;
+  return (
+    <AccountContext.Provider key={session.account.id} value={session.account}>
+      {session.media_setup_required && <MediaSetupDialog admin={session.account.role === 'admin'} />}
+      {(!session.media_setup_required || session.account.role !== 'admin') && children}
+    </AccountContext.Provider>
+  );
 }

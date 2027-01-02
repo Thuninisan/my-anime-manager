@@ -51,61 +51,6 @@ export default function TorrentConfigForm({ config, dirty, onChange }: Props) {
           </FieldRow>
         </div>
       </section>
-      {/* ── Download Path ── */}
-      <section className="bg-card rounded-xl sakura-shadow border border-border/30 p-6">
-        <div className="flex items-center gap-2 mb-5">
-          <span className="text-lg">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-          </span>
-          <h3 className="text-base font-semibold text-foreground">Torrent Download</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-5">
-          <FieldRow label="Download Path" hint="Directory where torrent files are saved for watch/scan processing">
-            <input
-              className={fieldClass('TORRENT_DOWNLOAD_PATH')}
-              type="text"
-              value={val('TORRENT_DOWNLOAD_PATH')}
-              placeholder="/data/downloads"
-              onChange={e => onChange('TORRENT_DOWNLOAD_PATH', e.target.value)}
-            />
-          </FieldRow>
-        </div>
-      </section>
-
-      {/* ── Movie Hardlink Path ── */}
-      <section className="bg-card rounded-xl sakura-shadow border border-border/30 p-6">
-        <div className="flex items-center gap-2 mb-5">
-          <span className="text-lg">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-primary">
-              <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18" />
-              <line x1="7" y1="2" x2="7" y2="22" />
-              <line x1="17" y1="2" x2="17" y2="22" />
-              <line x1="2" y1="12" x2="22" y2="12" />
-              <line x1="2" y1="7" x2="7" y2="7" />
-              <line x1="2" y1="17" x2="7" y2="17" />
-              <line x1="17" y1="7" x2="22" y2="7" />
-              <line x1="17" y1="17" x2="22" y2="17" />
-            </svg>
-          </span>
-          <h3 className="text-base font-semibold text-foreground">Movie Hardlink Path</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-5">
-          <FieldRow label="Movie Hardlink Path" hint="Target directory for creating hard links of movie files (Jellyfin movie library path)">
-            <input
-              className={fieldClass('MOVIE_HARDLINK_PATH')}
-              type="text"
-              value={val('MOVIE_HARDLINK_PATH')}
-              placeholder="/Media/剧场版"
-              onChange={e => onChange('MOVIE_HARDLINK_PATH', e.target.value)}
-            />
-          </FieldRow>
-        </div>
-      </section>
-
       {/* ── Exclude Patterns ── */}
       <section className="bg-card rounded-xl sakura-shadow border border-border/30 p-6">
         <div className="flex items-center gap-2 mb-5">
