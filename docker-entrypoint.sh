@@ -57,7 +57,7 @@ while true; do
     if [ -d "$SOURCE_DIR/.git" ]; then
         echo "[entrypoint] Pulling latest source..."
         cd "$SOURCE_DIR"
-        git fetch origin "$BRANCH" --depth=1 2>&1 || echo "[entrypoint] WARNING: git fetch failed, using cached source"
+        git fetch --no-tags origin "$BRANCH" --depth=1 2>&1 || echo "[entrypoint] WARNING: git fetch failed, using cached source"
         git reset --hard "origin/$BRANCH" 2>&1 || echo "[entrypoint] WARNING: git reset failed, using cached source"
     else
         echo "[entrypoint] Cloning source from $REPO_URL ($BRANCH)..."
@@ -67,6 +67,9 @@ while true; do
         }
         cd "$SOURCE_DIR"
     fi
+
+    # 单独保存远端标签，避免与本地同名标签冲突。
+    git fetch --depth=1 --no-tags origin "+refs/tags/v*:refs/mam/tags/v*" 2>&1 || echo "[entrypoint] WARNING: tag refresh failed"
 
     # ── 2. Install Python dependencies (editable mode) ──
     echo "[entrypoint] Installing Python dependencies..."

@@ -2,17 +2,27 @@ name: Version main pushes
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Tag the pushed commit
-        run: |
-          # 首次运行对应 1.0.2。同一次推送重跑时沿用原编号。
-          tag="v1.0.$((GITHUB_RUN_NUMBER + 1))"
-          git push origin "$GITHUB_SHA:refs/tags/$tag"
+      - id: release
+        run: python3 scripts/bump_version.py --publish "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  docker:
+    needs: version
+    uses: ./.github/workflows/docker.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit

@@ -2,9 +2,10 @@
 
 import logging
 import os
-import re
 import subprocess
 import time
+
+from ...version import DEVELOPMENT, tagged_version
 
 
 logger = logging.getLogger(__name__)
@@ -22,19 +23,6 @@ _CONNECTION_ERRORS = (
     "http/2 stream",
     "http/2 framing",
 )
-
-
-def tagged_version(source_dir: str, revision: str = "HEAD") -> str | None:
-    """只使用精确指向该提交的版本标签，忽略其他分支和旧版本。"""
-    try:
-        result = subprocess.run(
-            ["git", "tag", "--points-at", revision, "--sort=-version:refname"],
-            cwd=source_dir, capture_output=True, text=True, timeout=5, check=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return next((tag[1:] for tag in result.stdout.splitlines()
-                 if re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag)), None)
 
 
 def inspect_remote(source_dir: str, branch: str) -> dict:
@@ -67,18 +55,14 @@ def inspect_remote(source_dir: str, branch: str) -> dict:
     try:
         remote_ref = f"refs/remotes/origin/{branch}"
         # 显式指定目标引用，兼容单分支克隆，并在强制推送后刷新远程跟踪引用。
-        git("fetch", "origin", f"+refs/heads/{branch}:{remote_ref}", timeout=30)
+        git("fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{remote_ref}",
+            "+refs/tags/v*:refs/mam/tags/v*", timeout=30)
         local_sha = git("rev-parse", "HEAD")
         remote_sha = git("rev-parse", remote_ref)
         commits_behind = int(git("rev-list", "--count", f"{local_sha}..{remote_sha}"))
         latest = tagged_version(source_dir, remote_sha)
-        if not latest:
-            # 未打标签的旧版本直接读取文件，不执行远端代码。
-            source = git("show", f"{remote_sha}:backend/__init__.py")
-            match = re.search(r'^__version__\s*=\s*"([0-9]+[.][0-9]+[.][0-9]+)"', source, re.M)
-            latest = match[1] if match else None
         return {
-            "latest_version": latest,
+            "latest_version": latest or DEVELOPMENT,
             "update_available": commits_behind > 0,
             "commits_behind": commits_behind,
             "local_hash": local_sha[:8],

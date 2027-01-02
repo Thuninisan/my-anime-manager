@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import HTTPException
 
-from .. import __version__
+from ..version import current_version
 from ..services.watch_sync.auth import token
 from ..utils.http_client import http_client_manager
 
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 def _authorization(key=None, device_id="MAM"):
     auth = (
         f'MediaBrowser Client="MAM", Device="MAM", '
-        f'DeviceId="{device_id}", Version="{__version__}"'
+        f'DeviceId="{device_id}", Version="{current_version()}"'
     )
     if key is not None:
         if not key or not key.isascii() or not key.isprintable() or any(c in key for c in '",\\'):

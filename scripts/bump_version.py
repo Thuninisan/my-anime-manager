@@ -1,76 +1,74 @@
-#!/usr/bin/env python3
-"""Bump version across all project files.
+"""指定下次发布的主次版本，或在 GitHub Actions 中发布当前提交。"""
 
-Usage:
-    python scripts/bump_version.py 1.2.0
-"""
-
-import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[1]
+LINE = ROOT / "VERSION_LINE"
+NUMBER = r"(?:0|[1-9][0-9]*)"
 
 
-def bump_init(src: Path, new: str):
-    major, minor, patch = (int(x) for x in new.split("."))
-    text = src.read_text(encoding="utf-8")
-    text = re.sub(r'__version__\s*=\s*"[^"]*"', f'__version__ = "{new}"', text)
-    text = re.sub(r'__version_info__\s*=\s*\([^)]*\)', f'__version_info__ = ({major}, {minor}, {patch})', text)
-    src.write_text(text, encoding="utf-8")
-    print(f"  [OK] {src.relative_to(ROOT)}")
+def parse_line(value):
+    if not re.fullmatch(fr"{NUMBER}\.{NUMBER}", value):
+        raise SystemExit("请指定主次版本，例如 1.1 或 2.0")
+    return tuple(map(int, value.split(".")))
 
 
-def bump_pyproject(src: Path, new: str):
-    text = src.read_text(encoding="utf-8")
-    text = re.sub(r'^version\s*=\s*"[^"]*"', f'version = "{new}"', text, flags=re.MULTILINE)
-    src.write_text(text, encoding="utf-8")
-    print(f"  [OK] {src.relative_to(ROOT)}")
+def next_version(line, tags, sha):
+    existing = [v for v, target in tags.items() if target == sha]
+    if existing:
+        return max(existing)
+    latest = max(tags, default=None)
+    if latest and line < latest[:2]:
+        raise SystemExit(f"拒绝回退版本，远程最新版本为 {latest}")
+    patch = latest[2] + 1 if latest and latest[:2] == line else 0
+    return (*line, patch)
 
 
-def bump_package_json(src: Path, new: str):
-    data = json.loads(src.read_text(encoding="utf-8"))
-    data["version"] = new
-    if src.name == "package-lock.json":
-        data["packages"][""]["version"] = new
-    src.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"  [OK] {src.relative_to(ROOT)}")
+def remote_tags():
+    output = subprocess.check_output(
+        ["git", "ls-remote", "--tags", "origin", "v*"], cwd=ROOT, text=True
+    )
+    tags = {}
+    for row in output.splitlines():
+        sha, ref = row.split()
+        # 附注标签优先使用解引用后的提交。
+        name = ref.removeprefix("refs/tags/v").removesuffix("^{}")
+        if re.fullmatch(fr"{NUMBER}\.{NUMBER}\.{NUMBER}", name):
+            key = tuple(map(int, name.split(".")))
+            if ref.endswith("^{}") or key not in tags:
+                tags[key] = sha
+    return tags
 
 
-def bump_dockerfile(src: Path, new: str):
-    text = src.read_text(encoding="utf-8")
-    version_line = f'LABEL org.opencontainers.image.version="{new}"'
-    if re.search(r'^LABEL\s+org\.opencontainers', text, re.MULTILINE):
-        text = re.sub(r'^LABEL\s+org\.opencontainers\.image\.version="[^"]*"',
-                      version_line, text, flags=re.MULTILINE)
-    else:
-        # Insert after FROM line
-        text = re.sub(r'(^FROM .*\n)', rf'\1{version_line}\n', text, flags=re.MULTILINE)
-    src.write_text(text, encoding="utf-8")
-    print(f"  [OK] {src.relative_to(ROOT)}")
-
-
-def main():
-    if len(sys.argv) != 2:
-        print(f"Usage: python {sys.argv[0]} <X.Y.Z>")
-        sys.exit(1)
-
-    new = sys.argv[1]
-    if not re.match(r"^\d+\.\d+\.\d+$", new):
-        print(f"Error: version must be X.Y.Z format, got '{new}'")
-        sys.exit(1)
-
-    print(f"Bumping version to {new}:")
-
-    bump_init(ROOT / "backend" / "__init__.py", new)
-    bump_pyproject(ROOT / "pyproject.toml", new)
-    bump_package_json(ROOT / "frontend" / "package.json", new)
-    bump_package_json(ROOT / "frontend" / "package-lock.json", new)
-    bump_dockerfile(ROOT / "Dockerfile", new)
-
-    print(f"Done. Version: {new}")
+def publish(sha):
+    line = parse_line(LINE.read_text().strip())
+    for _ in range(10):
+        tags = remote_tags()
+        release = next_version(line, tags, sha)
+        value = ".".join(map(str, release))
+        if release not in tags:
+            # 并发推送抢占同一编号时，重新读取远端后再计算，绝不覆盖标签。
+            result = subprocess.run(
+                ["git", "push", "origin", f"{sha}:refs/tags/v{value}"], cwd=ROOT
+            )
+            if result.returncode:
+                if release not in remote_tags():
+                    result.check_returncode()
+                continue
+        print(f"version={value}")
+        return
+    raise SystemExit("连续发生版本标签冲突，发布失败")
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--publish":
+        publish(sys.argv[2])
+    elif len(sys.argv) == 2:
+        if parse_line(sys.argv[1]) < parse_line(LINE.read_text().strip()):
+            raise SystemExit("不能降低主次版本")
+        LINE.write_text(sys.argv[1] + "\n")
+    else:
+        raise SystemExit("用法: python scripts/bump_version.py X.Y")

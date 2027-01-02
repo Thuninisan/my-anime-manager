@@ -1,5 +1,6 @@
 FROM python:3.12-alpine
-LABEL org.opencontainers.image.version="1.0.2"
+ARG APP_VERSION=0.0.0.dev0
+LABEL org.opencontainers.image.version="${APP_VERSION}"
 
 # Install git + Node.js for hot-update capability (git clone/pull + frontend rebuild)
 RUN apk add --no-cache git nodejs npm tzdata
@@ -16,7 +17,7 @@ WORKDIR /app
 # Install the package to pull in all deps, then uninstall so the
 # entrypoint script can pip install -e from the git-cloned source.
 COPY pyproject.toml ./
-COPY backend/__init__.py ./backend/__init__.py
+COPY backend/__init__.py backend/version.py ./backend/
 RUN pip install --no-cache-dir . && pip uninstall -y my-anime-manager
 
 # ── Entrypoint script ──

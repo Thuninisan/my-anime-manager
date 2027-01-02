@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from .. import __version__
+from ..version import current_version
 from ..services.system import directory_tasks, updates
 from .models import ScanStatus
 
@@ -33,8 +33,13 @@ async def watch_status():
 
 
 @router.get("/api/update/check")
-def check_update(force: bool = False):
-    return updates.check_update(force)
+def check_update(request: Request, force: bool = False):
+    result = updates.check_update(force)
+    # 运行中获取新标签时，同步刷新 FastAPI 缓存的文档版本。
+    if request.app.version != result["current_version"]:
+        request.app.version = result["current_version"]
+        request.app.openapi_schema = None
+    return result
 
 
 @router.post("/api/update/apply")
@@ -49,14 +54,14 @@ _frontend_dist = Path(__file__).parent.parent.parent / "frontend" / "dist"
 
 @router.get("/api/version")
 def app_version():
-    return {"version": updates.current_version()}
+    return {"version": current_version()}
 
 
 @frontend_router.get("/{full_path:path}", include_in_schema=False)
 async def serve_frontend(full_path: str):
     """Serve React SPA for non-API routes."""
     if not _frontend_dist.exists():
-        return {"message": "My Anime Manager API", "version": __version__}
+        return {"message": "My Anime Manager API", "version": current_version()}
     file_path = (_frontend_dist / full_path).resolve()
     if not file_path.is_relative_to(_frontend_dist.resolve()):
         raise HTTPException(404)
@@ -68,4 +73,4 @@ async def serve_frontend(full_path: str):
             str(index),
             headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
         )
-    return {"message": "My Anime Manager API", "version": __version__}
+    return {"message": "My Anime Manager API", "version": current_version()}

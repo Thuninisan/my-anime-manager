@@ -1,10 +1,11 @@
 name: Docker Build and Push
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
 
 jobs:
   build-and-push:
@@ -29,7 +30,7 @@ jobs:
           images: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/my-anime-manager
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
+            type=raw,value=${{ inputs.version }}
             type=sha,format=short
 
       - name: Build and push Docker image
@@ -37,5 +38,8 @@ jobs:
         with:
           context: .
           push: true
+          build-args: APP_VERSION=${{ inputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.version=${{ inputs.version }}
