@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ... import config
+from ... import config, data
 from ...clients import bangumi as bgm_client
 from ...clients.qbittorrent import (
     add_torrent,
@@ -67,6 +67,44 @@ def _torrent_tags(torrent_name: str, files: list[dict]) -> tuple[str, str]:
 def _torrent_show_name(snapshot: dict, files: list[dict]) -> str:
     videos = [item for item in files if not item.get("is_subtitle")]
     return next((item["bangumi_show_name"] for item in videos if item.get("bangumi_show_name")), "")
+
+
+def resource_download_options(body: dict, *, is_admin: bool) -> dict | None:
+    """按用户确认的映射检查资源与 RSS 订阅的重叠情况。"""
+    from .preview_session import restore_download_request
+
+    request = restore_download_request(body)
+    if request["preview_snapshot"]["torrent"].get("resource_id") is None:
+        return None
+    files = request["files"]
+    videos = [item for item in files if not item["is_subtitle"]]
+    ids = {item["episode_mapping"]["bangumi"]["subject_id"] for item in videos}
+    matches = [sub for sub in data.list_subscriptions() if sub["bangumi_id"] in ids]
+    if not matches:
+        return None
+
+    reason = None
+    if not is_admin:
+        reason = "仅管理员可替换 RSS 资源"
+    elif len(ids) != 1:
+        reason = "替换时只能选择同一部番剧的视频"
+    elif any(len(item["episode_ids"]) > 1 for item in videos):
+        reason = "替换时不能合并章节，请逐集匹配"
+    else:
+        try:
+            bd_replacement.validate_mapping(matches[0]["bangumi_id"], files)
+        except HTTPException as exc:
+            if exc.status_code >= 500:
+                raise
+            reason = str(exc.detail)
+
+    return {
+        "subscriptions": [{"bangumi_id": sub["bangumi_id"], "name": sub["name"],
+                           "count": len(data.get_all_episodes(sub["bangumi_id"]))}
+                          for sub in matches],
+        "video_count": len(videos),
+        "disabled_reason": reason,
+    }
 
 
 def _prepare_request(body: dict) -> tuple[dict, dict | None]:

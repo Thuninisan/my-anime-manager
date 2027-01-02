@@ -5,7 +5,8 @@ import { useMemo, useState, useCallback } from 'react';
 import MatchTable, { type MatchRow } from '@/components/torrent/MatchTable';
 import { subtitleStatus, subtitleDestinationSuffix, type SubtitleAssociations, type SubtitleFilter } from '@/lib/subtitleMatching';
 import InfoCards from '@/components/torrent/InfoCards';
-import { submitDownload, setPreviewMatchSource, type DownloadFileEntry, type UploadedSubEntry } from '@/api/torrentApi';
+import ResourceDownloadDialog from './ResourceDownloadDialog';
+import { getResourceDownloadOptions, type ResourceDownloadOptions, type DownloadRequest, submitDownload, setPreviewMatchSource, type DownloadFileEntry, type UploadedSubEntry } from '@/api/torrentApi';
 
 interface TorrentPreviewProps {
   replaceBangumiId?: number;
@@ -87,6 +88,21 @@ export default function TorrentPreview({
   const [downloadResult, setDownloadResult] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
+  const [choice, setChoice] = useState<{ request: DownloadRequest; options: ResourceDownloadOptions } | null>(null);
+
+  const startDownload = useCallback(async (request: DownloadRequest) => {
+    setDownloading(true);
+    try {
+      const result = await submitDownload(request);
+      setDownloadResult(result.message);
+      onTorrentAdded?.();
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : '下载提交失败');
+    } finally {
+      setDownloading(false);
+    }
+  }, [onTorrentAdded]);
+
   const handleBeginProcessing = useCallback(async () => {
     if (effectiveRows.length === 0 || indexLoading) return;
 
@@ -140,30 +156,44 @@ export default function TorrentPreview({
         }
       }
 
-      const result = await submitDownload({
+      const request: DownloadRequest = {
         preview_id: searchResult.preview_id,
         preview_revision: searchResult.revision,
         replace_bangumi_id: replaceBangumiId,
         resource_id: searchResult.resource_id,
         files,
         uploaded_subtitles: uploadedSubs,
-
-      });
-
-      setDownloadResult(result.message);
-      onTorrentAdded?.();
+      };
+      if (request.resource_id != null && replaceBangumiId == null) {
+        const options = await getResourceDownloadOptions(request);
+        if (options) {
+          setChoice({ request, options });
+          setDownloading(false);
+          return;
+        }
+      }
+      await startDownload(request);
     } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : 'Download failed');
-    } finally {
+      setDownloadError(err instanceof Error ? err.message : '下载前检查失败');
       setDownloading(false);
     }
-  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, replaceBangumiId, onTorrentAdded, indexLoading]);
+  }, [merged, effectiveRows, associations, uploadedSubtitles, searchResult, replaceBangumiId, startDownload, indexLoading]);
 
   const torrentName: string = searchResult?.torrent_name || 'Torrent Preview';
   const success = downloadResult && !downloading;
 
   return (
     <div className="flex flex-col min-h-full">
+      {choice && (
+        <ResourceDownloadDialog
+          options={choice.options}
+          onCancel={() => setChoice(null)}
+          onConfirm={(id) => {
+            setChoice(null);
+            void startDownload({ ...choice.request, replace_bangumi_id: id });
+          }}
+        />
+      )}
       {/* ── Header bar ── */}
       <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-md border-b border-border-light dark:border-border-dark px-8 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3 min-w-0">

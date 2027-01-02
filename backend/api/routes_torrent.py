@@ -253,6 +253,11 @@ async def torrent_bangumi_episodes(bangumi_id: int):
 # ── /api/torrent/download ──
 
 
+@router.post("/api/torrent/resource-download-options")
+def resource_download_options(body: dict, account=Depends(current)):
+    return submission.resource_download_options(body, is_admin=account.role == "admin")
+
+
 @router.post("/api/torrent/download")
 async def torrent_download(body: dict, account=Depends(current)):
     """Add a torrent to qBittorrent with selective file download.

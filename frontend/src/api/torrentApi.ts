@@ -104,6 +104,20 @@ export interface DownloadRequest {
   uploaded_subtitles: UploadedSubEntry[];
 }
 
+export interface ResourceDownloadOptions {
+  subscriptions: { bangumi_id: number; name: string; count: number }[];
+  video_count: number;
+  disabled_reason: string | null;
+}
+
+export function getResourceDownloadOptions(payload: DownloadRequest) {
+  return apiFetch<ResourceDownloadOptions | null>(`${API_BASE}/torrent/resource-download-options`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export interface DownloadResponse {
   ok: boolean;
   info_hash: string;
