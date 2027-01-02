@@ -55,7 +55,6 @@ export default function CachedPages() {
   return (
     <>
       {location.pathname === '/account' && <AccountPage />}
-      {location.pathname === '/' && <Navigate to="/torrent" replace />}
       {location.pathname === '/resource' && <Navigate to="/resources" replace />}
       {cache.pages.map((page) => (
         <Activity key={page.location.pathname} mode={page.location.pathname === location.pathname ? 'visible' : 'hidden'}>
